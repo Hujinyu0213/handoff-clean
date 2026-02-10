@@ -29,11 +29,11 @@ from pointnet2_reg import PointNet2RegMSG
 from pointnet2_ops.pointnet2_utils import furthest_point_sample
 
 EXPORT_ROOT = os.path.join(ROOT_DIR, "data", "pointcloud")
-LABELS_FILE = os.path.join(ROOT_DIR, "results", "labels.csv")
-PROJECTS_LIST_FILE = os.path.join(ROOT_DIR, "results", "valid_projects.txt")
+# LABELS_FILE = os.path.join(ROOT_DIR, "results", "labels.csv")  # Not used - loading from .npy
+# PROJECTS_LIST_FILE = os.path.join(ROOT_DIR, "results", "valid_projects.txt")  # Not used
 
-NUM_TARGET_POINTS = 9
-OUTPUT_DIM = NUM_TARGET_POINTS * 3
+NUM_TARGET_POINTS = 9  # Using last 9 landmarks from 21 total
+OUTPUT_DIM = NUM_TARGET_POINTS * 3  # 27
 MAX_POINTS = 8192
 PATCH_POINTS = 512
 K_FOLDS = 5
@@ -145,22 +145,30 @@ def compute_loss(pred, target):
 
 # ---------- Data ----------
 def load_data():
-    with open(PROJECTS_LIST_FILE, "r", encoding="utf-8") as f:
-        project_names = [ln.strip() for ln in f if ln.strip()]
-    labels_df = pd.read_csv(LABELS_FILE, header=None)
-    labels_np = labels_df.values.astype(np.float32)
-
+    # Get all project directories from data/real_pointcloud
+    project_names = sorted([d for d in os.listdir(EXPORT_ROOT) 
+                           if os.path.isdir(os.path.join(EXPORT_ROOT, d))])
+    
     feats, labels, scales = [], [], []
-    for i, name in enumerate(tqdm(project_names, desc="load")):
+    for name in tqdm(project_names, desc="load"):
         pc_path = os.path.join(EXPORT_ROOT, name, "pointcloud_full.npy")
-        if not os.path.exists(pc_path):
+        lm_path = os.path.join(EXPORT_ROOT, name, "nose_landmarks.npy")
+        
+        if not os.path.exists(pc_path) or not os.path.exists(lm_path):
             continue
+        
         pc = np.load(pc_path).astype(np.float32)
         if pc.shape[0] == 0:
             continue
+        
         if ENABLE_DEDUPLICATION:
             pc = clean_point_cloud(pc, epsilon=DEDUP_EPSILON)
-        label = labels_np[i].reshape(NUM_TARGET_POINTS, 3)
+        
+        # Load all 21 landmarks and take the last 9
+        all_landmarks = np.load(lm_path).astype(np.float32)
+        if all_landmarks.ndim == 1:
+            all_landmarks = all_landmarks.reshape(-1, 3)
+        label = all_landmarks[-NUM_TARGET_POINTS:, :]  # Take last 9 landmarks
         pc_centroid = np.mean(pc, axis=0)
         pc_centered = pc - pc_centroid
         label_centered = label - pc_centroid

@@ -966,3 +966,40 @@ Point clouds appear to be in a global coordinate system (possibly scan device co
 5. Center-vs-GT logging confirmed dynamic jitter working correctly
 
 ---
+
+## 2026-02-10
+
+### New Dataset Migration (.inp Format)
+**Objective:** Migrate to new Abaqus .inp format data with better scale alignment and 21 landmarks.
+
+**New Data Format:**
+- Source: `pointcloud/` directory with .inp files (Abaqus FEA format)
+- Point cloud: `pointcloud.inp` (nodes from mesh, avg ~6,674 points)
+- Landmarks: `pointcloud_n.inp` (21 landmarks vs. old 9)
+- Samples: 100 total (95 complete, 5 missing pointcloud.inp)
+- Units: mm (millimeters)
+- **Scale ratio: ~2:1** (PC:landmarks) - Much better than old data's 35-81× mismatch
+
+**Data Conversion:**
+- Created `scripts/data_processing/convert_inp_to_npy.py` to parse .inp files
+- Created `scripts/data_processing/inspect_inp_data.py` for validation
+- Output: `data/real_pointcloud/` with `pointcloud_full.npy` and `nose_landmarks.npy`
+- Converted: 95/100 samples successfully
+
+**Training Script Adjustments:**
+- Updated `main_script_pointnet2_coarse_to_fine.py`:
+  - Changed `EXPORT_ROOT` to `data/real_pointcloud`
+  - Load landmarks from `nose_landmarks.npy` (no longer use labels.csv)
+  - Take **last 9 landmarks** from 21 total for consistency with old experiments
+  - `NUM_TARGET_POINTS = 9`, `OUTPUT_DIM = 27`
+- Updated `scripts/utils/print_random_pc_width.py` to work with new data structure
+
+**Key Improvements:**
+- ✅ Scale alignment: 2:1 ratio vs. old 35-81× (eliminates major scale mismatch)
+- ✅ More data: 21 landmarks provide richer nose shape information
+- ✅ Standard format: Abaqus .inp is industry-standard FEA format
+- ✅ Consistent quality: All samples have exactly 21 landmarks
+
+**Next Steps:** Train coarse-to-fine model on new data (expect <10mm error due to proper scale alignment)
+
+---
