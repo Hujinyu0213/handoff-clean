@@ -1032,7 +1032,25 @@ Point clouds appear to be in a global coordinate system (possibly scan device co
 - Optimizer: Adam (lr=0.001, decay 0.7 every 20 epochs)
 - Output model: `models/pointnet2_nasal_tip_best.pth`
 
-**Purpose:** Comparison study to evaluate PointNet vs PointNet++ performance on simplified single-landmark task, enabling focused analysis of nasal tip prediction accuracy.
+**Training Results (100 samples: 80 train, 10 val, 10 test):**
+
+*PointNet (160 epochs):*
+- Best validation: **7.40 mm** (epoch 100)
+- Training loss: 0.029 → 0.004 (continuous decrease)
+- Overfitting observed: val error increased to 10.34mm at epoch 120
+- Test set (10 samples): **6.85 mm** (median: 6.09mm, range: 1.80-12.06mm)
+
+*PointNet++ (160 epochs):*
+- Best validation: **7.12 mm** (epoch 140)
+- Training loss: 0.032 → 0.004 (continuous decrease)
+- More stable training, less overfitting than PointNet
+- Test set (10 samples): **6.99 mm** (median: 6.43mm, range: 2.90-11.45mm)
+
+**Comparison:**
+- Test performance: **PointNet wins by 0.14mm (2%)** - minimal difference
+- Both generalize well (test ≈ validation error)
+- Single-landmark prediction: 6.85-6.99mm vs multi-landmark nasal tip (8.28mm from Stage 2) → **16-18% better**
+- **Conclusion**: Single-landmark training provides modest improvement for nasal tip, but architecture choice (PointNet vs PointNet++) has minimal impact
 
 ---
 
