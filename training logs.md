@@ -1035,3 +1035,73 @@ Point clouds appear to be in a global coordinate system (possibly scan device co
 **Purpose:** Comparison study to evaluate PointNet vs PointNet++ performance on simplified single-landmark task, enabling focused analysis of nasal tip prediction accuracy.
 
 ---
+
+### Stage 1 Final Model Evaluation
+**Model:** `pointnet2_stage1_final.pth` (95 samples, 855 predictions total)
+
+**Overall Performance:**
+- Median: **6.49 mm** (p80: 9.69mm, p90: 11.35mm, p95: 12.81mm)
+- Mean: 7.15 ± 4.88 mm
+- Range: 0.75 - 87.19 mm (large outliers present)
+- Quality: ⚠️ **ACCEPTABLE** (median < 8mm, but not ideal)
+- **31.0% predictions < 5mm**, **81.8% < 10mm**
+
+**Per-Landmark Performance (mm):**
+| Landmark | Mean | Std | Median | p90 | Max | Notes |
+|----------|------|-----|--------|-----|-----|-------|
+| Glabella | 6.83 | 2.84 | 6.56 | 10.75 | 15.48 | Good |
+| Nasion | 6.54 | 3.30 | 5.88 | 10.65 | 18.28 | Good |
+| Rhinion | 6.43 | 3.15 | 5.68 | 10.13 | 16.88 | Good |
+| Nasal Tip | **7.30** | 3.31 | 6.93 | 11.19 | 17.30 | Worst among nose |
+| Subnasale | 6.33 | 2.98 | 5.77 | 10.66 | 14.97 | Good |
+| Alare (R) | 6.44 | 4.01 | 5.86 | 9.29 | 28.79 | Higher variance |
+| Alare (L) | 6.33 | 6.46 | 5.60 | 8.98 | **63.77** | Severe outlier |
+| Zygion (R) | **9.16** | 8.67 | 8.47 | 13.09 | **87.19** | Worst overall |
+| Zygion (L) | **9.00** | 4.69 | 9.15 | 12.51 | 42.65 | Consistently high |
+
+**Key Observations:**
+1. **Nose landmarks (first 5):** Mean 6.3-7.3mm, relatively stable
+2. **Alare landmarks:** Higher variance (std 4.0-6.5mm), potential lateral instability
+3. **Zygion landmarks:** Worst performance (9mm mean), likely due to sparse features in lateral face regions
+4. **Outliers:** 3 samples with max errors >40mm (F017 Zygion R: 87mm, Alare L: 64mm)
+
+**Stability Analysis:**
+- Mean per-sample std: 2.72 mm (good consistency)
+- Median per-sample std: 2.43 mm
+- Most samples have balanced errors across landmarks
+
+**Top 5 Problematic Samples:**
+1. **F017_NE00WH_F3D_THIBAULT**: 30.42 ± 26.96 mm (extreme outlier - check data quality)
+2. M003_NE00WH_F3D_THIBAULT: 12.85 ± 3.50 mm
+3. M008_NE00WH_F3D_THIBAULT: 11.50 ± 4.76 mm
+4. M005_NE00WH_F3D_THIBAULT: 11.20 ± 2.47 mm
+5. F015_NE00WH_F3D_THIBAULT: 11.18 ± 1.35 mm
+
+**Stage 2 Performance Issue:**
+- Current Stage 2 validation: **8.08 mm** (worse than Stage 1 median of 6.49mm)
+- Stage 2 auto-tuned jitter: 0.25 (normalized), radius: 0.40
+- Problem: Patch centers drift too far from GT (p50: 0.41, p90: 0.69 normed units)
+
+**Root Cause Analysis:**
+1. Stage 1 error distribution (p50: 6.3mm, p90: 10.9mm) → jitter set to p80 error
+2. Zygion errors (9mm) pull up the p80 threshold → oversized jitter for nose landmarks
+3. Patch extraction fails to capture correct features when jitter > actual error
+
+**Recommendations:**
+1. **Option A - Improve Stage 1:**
+   - Add more augmentation (rotation ±15°, jitter 0.02)
+   - Increase epochs or use ensemble of 5 fold models
+   - Target: median < 5mm for reliable Stage 2 input
+   
+2. **Option B - Adjust Stage 2 parameters:**
+   - Reduce jitter: 0.25 → 0.15 (use p50 instead of p80)
+   - Increase radius: 0.40 → 0.50 (more context tolerance)
+   - Use per-landmark adaptive jitter (lower for nose, higher for zygion)
+   
+3. **Option C - Filter outliers:**
+   - Exclude F017 and retrain Stage 1 (remove 87mm max error influence)
+   - May improve overall distribution and auto-tuning parameters
+
+**Next Steps:** Consider Option B first (quickest) → adjust Stage 2 jitter to p50 error (6.3mm / scale ≈ 0.17 normed).
+
+---
