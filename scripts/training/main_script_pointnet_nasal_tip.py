@@ -25,7 +25,7 @@ device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 print(f"device: {device}")
 
 # Data
-DATA_ROOT = os.path.join(ROOT_DIR, "data", "real_pointcloud")
+DATA_ROOT = os.path.join(ROOT_DIR, "data", "pointcloud")
 POINTS_PER_SAMPLE = 8192
 
 # Landmark selection

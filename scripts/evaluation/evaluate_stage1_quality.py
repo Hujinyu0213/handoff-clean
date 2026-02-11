@@ -236,6 +236,59 @@ def print_evaluation_results(results):
     print(f"Predictions < 5mm:  {good_predictions:.1f}%")
     print(f"Predictions < 10mm: {acceptable_predictions:.1f}%")
     
+    # Outlier filtering analysis
+    print("\n--- Performance Excluding Extreme Outliers ---")
+    all_errors_flat = errors.flatten()
+    
+    # Method 1: IQR-based outlier detection (standard statistical method)
+    q1 = np.percentile(all_errors_flat, 25)
+    q3 = np.percentile(all_errors_flat, 75)
+    iqr = q3 - q1
+    outlier_threshold_iqr = q3 + 1.5 * iqr
+    non_outliers_iqr = all_errors_flat[all_errors_flat <= outlier_threshold_iqr]
+    num_outliers_iqr = len(all_errors_flat) - len(non_outliers_iqr)
+    
+    print(f"\nMethod 1: IQR Method (threshold: {outlier_threshold_iqr:.2f} mm)")
+    print(f"  Outliers excluded: {num_outliers_iqr} / {len(all_errors_flat)} ({num_outliers_iqr/len(all_errors_flat)*100:.1f}%)")
+    print(f"  Mean (filtered):   {np.mean(non_outliers_iqr):.4f} mm")
+    print(f"  Median (filtered): {np.median(non_outliers_iqr):.4f} mm")
+    print(f"  Std (filtered):    {np.std(non_outliers_iqr):.4f} mm")
+    print(f"  Max (filtered):    {np.max(non_outliers_iqr):.4f} mm")
+    
+    # Method 2: 3-sigma rule (exclude >3 std devs from mean)
+    mean_err = np.mean(all_errors_flat)
+    std_err = np.std(all_errors_flat)
+    outlier_threshold_3sigma = mean_err + 3 * std_err
+    non_outliers_3sigma = all_errors_flat[all_errors_flat <= outlier_threshold_3sigma]
+    num_outliers_3sigma = len(all_errors_flat) - len(non_outliers_3sigma)
+    
+    print(f"\nMethod 2: 3-Sigma Rule (threshold: {outlier_threshold_3sigma:.2f} mm)")
+    print(f"  Outliers excluded: {num_outliers_3sigma} / {len(all_errors_flat)} ({num_outliers_3sigma/len(all_errors_flat)*100:.1f}%)")
+    print(f"  Mean (filtered):   {np.mean(non_outliers_3sigma):.4f} mm")
+    print(f"  Median (filtered): {np.median(non_outliers_3sigma):.4f} mm")
+    print(f"  Std (filtered):    {np.std(non_outliers_3sigma):.4f} mm")
+    print(f"  Max (filtered):    {np.max(non_outliers_3sigma):.4f} mm")
+    
+    # Method 3: Fixed threshold (> 20mm considered extreme outlier)
+    outlier_threshold_fixed = 20.0
+    non_outliers_fixed = all_errors_flat[all_errors_flat <= outlier_threshold_fixed]
+    num_outliers_fixed = len(all_errors_flat) - len(non_outliers_fixed)
+    
+    print(f"\nMethod 3: Fixed Threshold (threshold: {outlier_threshold_fixed:.2f} mm)")
+    print(f"  Outliers excluded: {num_outliers_fixed} / {len(all_errors_flat)} ({num_outliers_fixed/len(all_errors_flat)*100:.1f}%)")
+    print(f"  Mean (filtered):   {np.mean(non_outliers_fixed):.4f} mm")
+    print(f"  Median (filtered): {np.median(non_outliers_fixed):.4f} mm")
+    print(f"  Std (filtered):    {np.std(non_outliers_fixed):.4f} mm")
+    print(f"  Max (filtered):    {np.max(non_outliers_fixed):.4f} mm")
+    
+    # Per-sample outlier analysis
+    sample_mean_errors = np.mean(errors, axis=1)
+    outlier_samples_indices = np.where(sample_mean_errors > outlier_threshold_fixed)[0]
+    if len(outlier_samples_indices) > 0:
+        print(f"\n  Outlier samples (mean > {outlier_threshold_fixed}mm):")
+        for idx in outlier_samples_indices:
+            print(f"    - {results['sample_names'][idx]}: {sample_mean_errors[idx]:.2f} mm")
+    
     if np.median(all_errors_flat) < 5.0:
         print("\n✓ GOOD: Stage 1 quality is good (median < 5mm)")
         print("  → Stage 2 should be able to refine effectively")

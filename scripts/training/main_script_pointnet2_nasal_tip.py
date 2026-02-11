@@ -25,7 +25,7 @@ from pointnet2_ops.pointnet2_utils import furthest_point_sample
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 print(f"device: {device}")
 
-DATA_ROOT = os.path.join(ROOT_DIR, "data", "real_pointcloud")
+DATA_ROOT = os.path.join(ROOT_DIR, "data", "pointcloud")
 
 # Landmark selection
 LAST9_START = -9
