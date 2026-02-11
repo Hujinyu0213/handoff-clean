@@ -1,6 +1,7 @@
 """
 PointNet++ MSG nasal tip regression (single landmark)
-- Uses data/real_pointcloud
+- Uses data/
+pointcloud
 - Uses nose_landmarks.npy
 - Takes last 9 landmarks and selects nasal tip (index 3, 0-based)
 """
@@ -33,7 +34,7 @@ NASAL_TIP_INDEX = 3  # 0-based in the last-9 list: 4th item
 
 # Training config
 BATCH_SIZE = 8
-NUM_EPOCHS = 200
+NUM_EPOCHS = 160
 LR = 0.001
 LR_STEP = 80
 LR_GAMMA = 0.7

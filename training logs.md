@@ -1105,3 +1105,75 @@ Point clouds appear to be in a global coordinate system (possibly scan device co
 **Next Steps:** Consider Option B first (quickest) → adjust Stage 2 jitter to p50 error (6.3mm / scale ≈ 0.17 normed).
 
 ---
+
+### Complete Two-Stage Training (Fresh Run)
+**Date:** 2026-02-11  
+**Configuration:** PointNet++ MSG, 95 samples (90 train/val, 5 test), 5-fold CV → Final retrain → Stage 2 refinement
+
+**Stage 1 Results (K-Fold Cross-Validation, 200 epochs each):**
+- Fold 1: **6.51 mm** (epoch 200)
+- Fold 2: **6.27 mm** (epoch 180) ← best fold
+- Fold 3: **6.50 mm** (epoch 140)
+- Fold 4: **6.51 mm** (epoch 80, early convergence)
+- Fold 5: **7.71 mm** (epoch 200, worst fold)
+- **CV Mean: 6.70 ± 0.53 mm**
+
+**Stage 1 Final (retrained on all 90 samples, 200 epochs):**
+- Model saved: `pointnet2_stage1_final.pth`
+- Training complete, used for Stage 2 initialization
+
+**Stage 2 Refinement (140 epochs):**
+- Auto-tuning from Stage 1 errors:
+  - p50: 6.29mm, p80: 9.37mm, p90: 10.90mm, p95: 12.75mm
+  - Jitter: 0.25 (normed), Radius: 0.40 (normed)
+- Best validation: **6.19 mm** (epoch 130)
+- Training progression: 8.21mm (epoch 10) → 6.19mm (epoch 130)
+- Model saved: `pointnet2_stage2_refiner_best.pth`
+
+**Final Test Set Performance (5 samples):**
+- Stage 1 (coarse): **7.49 mm**
+- Stage 2 (refined): **6.38 mm**
+- **Improvement: 14.8%** ✓ Refinement successful!
+
+**Per-Landmark Results (mm):**
+| Landmark | Coarse | Refined | Change | Notes |
+|----------|--------|---------|--------|-------|
+| Glabella | 7.63 | 7.96 | -4.3% | Slight regression |
+| Nasion | 8.30 | **4.50** | **+45.8%** | Best improvement |
+| Rhinion | 8.01 | 5.31 | +33.7% | Good |
+| Nasal Tip | 8.78 | 8.28 | +5.7% | Minimal gain |
+| Subnasale | 6.69 | 6.72 | -0.5% | Stable |
+| Alare (R) | 5.43 | 7.63 | -40.5% | Regression |
+| Alare (L) | 6.04 | 6.55 | -8.4% | Slight regression |
+| Zygion (R) | 7.46 | **4.23** | **+43.3%** | Excellent |
+| Zygion (L) | 9.04 | 6.28 | +30.5% | Good |
+
+**Key Observations:**
+1. ✅ **Stage 2 refinement works** (unlike previous incomplete training where it failed)
+2. ✅ **Overall 14.8% improvement** confirms coarse-to-fine strategy is effective
+3. ⚠️ **Mixed per-landmark results**: 
+   - Excellent: Nasion, Rhinion, Zygion R (30-46% improvement)
+   - Poor: Glabella, Alare R (regressed 4-41%)
+   - Minimal: Nasal Tip (only 5.7% improvement despite being target landmark)
+4. ⚠️ **Patch center drift**: p50 ~0.41 normed (still high, but refinement succeeded anyway)
+5. 🎯 **Zygion landmarks**: Previously worst in Stage 1 eval (9mm), now refined to 4-6mm
+
+**Success Factors (vs. Failed Training):**
+- Complete Stage 1 Final retrain (200 epochs on all 90 samples)
+- Fresh Stage 2 initialization from well-trained Stage 1
+- Longer Stage 2 training (140 epochs vs stopped at 30 previously)
+
+**Remaining Issues:**
+1. **Nasal Tip**: Only 5.7% improvement (8.78→8.28mm) suggests patch features not capturing tip geometry well
+2. **Alare R regression**: 5.43→7.63mm (40% worse) indicates patch may miss lateral nostril features
+3. **Glabella regression**: Patch-based refinement may lose global forehead context
+
+**Conclusion:**
+- ✓ Two-stage approach **validated** with 14.8% overall improvement
+- ✓ Particularly effective for Nasion and Zygion landmarks (40%+ gains)
+- ⚠️ Landmark-specific patch strategies needed (current one-size-fits-all approach suboptimal)
+- 🎯 **Final performance: 6.38mm mean** (test set), approaching target of <5mm
+
+**Recommendation:** Consider per-landmark adaptive refinement (different patch sizes/radii for nose vs lateral landmarks).
+
+---
