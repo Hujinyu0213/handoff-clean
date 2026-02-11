@@ -1003,3 +1003,35 @@ Point clouds appear to be in a global coordinate system (possibly scan device co
 **Next Steps:** Train coarse-to-fine model on new data (expect <10mm error due to proper scale alignment)
 
 ---
+
+## 2026-02-11
+
+### Single Landmark Training Scripts (Nasal Tip Only)
+**Objective:** Create specialized scripts for single-landmark (nasal tip) prediction using PointNet and PointNet++ separately.
+
+**Configuration:**
+- Target: Nasal Tip only (index 3 in last-9 landmarks)
+- Output dimension: 3 (x, y, z coordinates)
+- Data source: Same as multi-landmark (data/real_pointcloud, last 9 of 21 landmarks)
+- Normalization: PC centroid + std dev scaling (consistent with multi-landmark approach)
+
+**Script 1: PointNet (main_script_pointnet_nasal_tip.py)**
+- Architecture: PointNet with feature transform
+- Sampling: Random sampling (8192 points)
+- Epochs: 300
+- Loss: Smooth L1
+- Optimizer: Adam (lr=0.001, decay 0.5 every 50 epochs)
+- Output model: `models/pointnet_nasal_tip_best.pth`
+
+**Script 2: PointNet++ MSG (main_script_pointnet2_nasal_tip.py)**
+- Architecture: PointNet++ Multi-Scale Grouping
+- Sampling: FPS (8192 points)
+- SA layers: 3 levels with radii [0.1,0.2,0.4] / [0.2,0.4,0.8] / [0.4,0.8]
+- Epochs: 200
+- Loss: Smooth L1
+- Optimizer: Adam (lr=0.001, decay 0.7 every 20 epochs)
+- Output model: `models/pointnet2_nasal_tip_best.pth`
+
+**Purpose:** Comparison study to evaluate PointNet vs PointNet++ performance on simplified single-landmark task, enabling focused analysis of nasal tip prediction accuracy.
+
+---
