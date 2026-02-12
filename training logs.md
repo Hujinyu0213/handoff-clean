@@ -1234,3 +1234,12 @@ Point clouds appear to be in a global coordinate system (possibly scan device co
   Alare (R) 6.52, Alare (L) 6.70, Zygion (R) 9.62, Zygion (L) 9.25
 
 **Single Nasal Tip (Test, mm):** PointNet 6.85, PointNet++ 6.99
+
+### Nasal Tip Coarse-to-Fine (PointNet++)
+**Date:** 2026-02-12
+**Stage 1 (K-Fold best L2 mm):** Fold1 7.39, Fold2 6.18, Fold3 8.02, Fold4 5.87, Fold5 6.05
+**Stage 1 Final:** loss 0.011506 → 0.007178 (epoch 30→200), saved `pointnet2_nasal_tip_stage1_final.pth`
+**Stage 2 Auto-tuning:** p50 5.84mm, p80 8.22mm, p90 10.64mm, p95 11.06mm; jitter 0.2378, radius 0.3799 (normed)
+**Stage 2 Best Val:** 2.88 mm (epoch 130), saved `pointnet2_nasal_tip_stage2_refiner_best.pth`
+**Test Result:** coarse_mean **7.78 mm** → refined_mean **2.84 mm** (≈63.5% improvement)
+**Note:** Test evaluation is sampling-sensitive; use fixed test split + deterministic sampling for reproducible per-sample errors.
