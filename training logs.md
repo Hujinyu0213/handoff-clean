@@ -1209,3 +1209,28 @@ Point clouds appear to be in a global coordinate system (possibly scan device co
 - Per-landmark (mean): Glabella 7.16, Nasion 6.58, Rhinion 6.83, Nasal Tip 8.06, Subnasale 7.14, Alare R 6.52, Alare L 6.70, Zygion R 9.62, Zygion L 9.25
 
 **Notes:** Zygion landmarks remain hardest (~9–10mm). Nasal Tip is higher than average (8.06mm). Best config uses default SA radii.
+
+### Nasal Tip Loss Comparison (Train vs Test)
+- **PointNet:** Train SmoothL1 **0.004388**; Test MSE **0.011115**, Test SmoothL1 **0.005557**
+- **PointNet++:** Train SmoothL1 **0.003552**; Test MSE **0.012709**, Test SmoothL1 **0.006355**
+**Note:** Test loss > train loss → mild overfitting.
+
+### Presentation Summary (All Landmarks, mm)
+**Overall:** Coarse-to-Fine PointNet++ is best overall (Stage2 test **6.38 mm**, +14.8% vs Stage1). Single nasal tip best is PointNet **6.85 mm** (PointNet++ 6.99 mm). Hparam best model test mean **7.54 mm** (median 6.85 mm).
+
+**Coarse-to-Fine (Test, mm):**
+- Glabella: 7.63 → 7.96
+- Nasion: 8.30 → 4.50
+- Rhinion: 8.01 → 5.31
+- Nasal Tip: 8.78 → 8.28
+- Subnasale: 6.69 → 6.72
+- Alare (R): 5.43 → 7.63
+- Alare (L): 6.04 → 6.55
+- Zygion (R): 7.46 → 4.23
+- Zygion (L): 9.04 → 6.28
+
+**Hparam Best (Test, mm):**
+- Glabella 7.16, Nasion 6.58, Rhinion 6.83, Nasal Tip 8.06, Subnasale 7.14,
+  Alare (R) 6.52, Alare (L) 6.70, Zygion (R) 9.62, Zygion (L) 9.25
+
+**Single Nasal Tip (Test, mm):** PointNet 6.85, PointNet++ 6.99

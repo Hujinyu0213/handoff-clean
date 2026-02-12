@@ -8,6 +8,7 @@ import sys
 import numpy as np
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 from torch.utils.data import Dataset, DataLoader
 
 # Add parent directory to path
@@ -145,6 +146,8 @@ def evaluate_model(model, dataloader, model_name, device):
     model.eval()
     errors = []
     sample_names = []
+    mse_losses = []
+    smoothl1_losses = []
     
     with torch.no_grad():
         for batch in dataloader:
@@ -153,7 +156,13 @@ def evaluate_model(model, dataloader, model_name, device):
             pc_std = batch['pc_std'].to(device)
             
             preds = model(pc)
-            
+
+            # Losses on normalized coordinates
+            mse = F.mse_loss(preds, targets, reduction="mean")
+            smoothl1 = F.smooth_l1_loss(preds, targets, reduction="mean")
+            mse_losses.append(mse.item())
+            smoothl1_losses.append(smoothl1.item())
+
             # L2 distance in mm
             error = torch.sqrt(torch.sum((preds - targets) ** 2, dim=1))
             error_mm = error * pc_std
@@ -173,6 +182,8 @@ def evaluate_model(model, dataloader, model_name, device):
     print(f"Min Error:    {np.min(errors):.4f} mm")
     print(f"Max Error:    {np.max(errors):.4f} mm")
     print(f"p90:          {np.percentile(errors, 90):.4f} mm")
+    print(f"Test MSE (normed):       {np.mean(mse_losses):.6f}")
+    print(f"Test SmoothL1 (normed):  {np.mean(smoothl1_losses):.6f}")
     
     # Show worst 5 samples
     worst_indices = np.argsort(errors)[-5:][::-1]
