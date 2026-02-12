@@ -35,8 +35,6 @@ from pointnet2_ops.pointnet2_utils import furthest_point_sample
 
 # Data files
 EXPORT_ROOT = os.path.join(ROOT_DIR, 'data', 'pointcloud')
-LABELS_FILE = os.path.join(ROOT_DIR, 'results', 'labels.csv')
-PROJECTS_LIST_FILE = os.path.join(ROOT_DIR, 'results', 'valid_projects.txt')
 
 NUM_TARGET_POINTS = 9
 OUTPUT_DIM = NUM_TARGET_POINTS * 3
@@ -161,23 +159,29 @@ def augment_batch(batch_pc, batch_lbl):
 
 
 def load_data(device):
-    with open(PROJECTS_LIST_FILE, 'r', encoding='utf-8') as f:
-        project_names = [ln.strip() for ln in f if ln.strip()]
-    labels_np = np.loadtxt(LABELS_FILE, delimiter=',').astype(np.float32)
+    project_names = sorted([d for d in os.listdir(EXPORT_ROOT) if os.path.isdir(os.path.join(EXPORT_ROOT, d))])
 
     feats, labels = [], []
-    for i, name in enumerate(project_names):
+    for name in project_names:
         pc_path = os.path.join(EXPORT_ROOT, name, "pointcloud_full.npy")
-        if not os.path.exists(pc_path):
+        lm_path = os.path.join(EXPORT_ROOT, name, "nose_landmarks.npy")
+        if not os.path.exists(pc_path) or not os.path.exists(lm_path):
             continue
+
         pc = np.load(pc_path).astype(np.float32)
         if pc.shape[0] == 0:
             continue
 
-        label = labels_np[i].reshape(NUM_TARGET_POINTS, 3)
-        label_centroid = np.mean(label, axis=0)
-        pc_centered = pc - label_centroid
-        label_centered = label - label_centroid
+        lms = np.load(lm_path).astype(np.float32).reshape(-1, 3)
+        if lms.shape[0] < NUM_TARGET_POINTS:
+            continue
+
+        last9 = lms[-NUM_TARGET_POINTS:]
+
+        # Normalize with point cloud centroid + std (matches current pipeline)
+        pc_centroid = np.mean(pc, axis=0)
+        pc_centered = pc - pc_centroid
+        label_centered = last9 - pc_centroid
 
         scale = np.std(pc_centered)
         if scale > 1e-6:

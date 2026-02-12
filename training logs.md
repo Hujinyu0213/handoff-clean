@@ -1195,3 +1195,17 @@ Point clouds appear to be in a global coordinate system (possibly scan device co
 **Recommendation:** Consider per-landmark adaptive refinement (different patch sizes/radii for nose vs lateral landmarks).
 
 ---
+
+## 2026-02-12
+
+### PointNet++ Hparam Search (Best Model, 9 Landmarks)
+**Model:** `models/pointnet2_regression_hparam_best.pth`  
+**Summary:** `results/training_histories/hparam_search_pointnet2.json`
+
+**Best Config:** lr=0.001, dropout=0.3, weight_decay=1e-4, SmoothL1, geo_lambda=0.01, sa1=[0.1,0.2,0.4], sa2=[0.2,0.4,0.8]
+
+**Test Set (mm):**
+- Overall mean **7.54 mm**, median **6.85 mm**
+- Per-landmark (mean): Glabella 7.16, Nasion 6.58, Rhinion 6.83, Nasal Tip 8.06, Subnasale 7.14, Alare R 6.52, Alare L 6.70, Zygion R 9.62, Zygion L 9.25
+
+**Notes:** Zygion landmarks remain hardest (~9–10mm). Nasal Tip is higher than average (8.06mm). Best config uses default SA radii.
