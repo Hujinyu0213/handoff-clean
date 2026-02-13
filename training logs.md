@@ -1243,3 +1243,11 @@ Point clouds appear to be in a global coordinate system (possibly scan device co
 **Stage 2 Best Val:** 2.88 mm (epoch 130), saved `pointnet2_nasal_tip_stage2_refiner_best.pth`
 **Test Result:** coarse_mean **7.78 mm** → refined_mean **2.84 mm** (≈63.5% improvement)
 **Note:** Test evaluation is sampling-sensitive; use fixed test split + deterministic sampling for reproducible per-sample errors.
+
+### Nasal Tip Coarse-to-Fine (PointNet++) - Rerun
+**Date:** 2026-02-13
+**Stage 1 (K-Fold best L2 mm):** Fold1 7.02, Fold2 6.50, Fold3 7.02, Fold4 5.46, Fold5 7.01
+**Stage 1 Final:** loss 0.012088 → 0.008357 (epoch 30→200), saved `pointnet2_nasal_tip_stage1_final.pth`
+**Stage 2 Auto-tuning:** p50 6.90mm, p80 10.77mm, p90 12.62mm, p95 14.21mm; jitter 0.2834, radius 0.4537 (normed)
+**Stage 2 Best Val:** 3.7069 mm (epoch 130), train_loss 0.020780 (epoch 130), saved `pointnet2_nasal_tip_stage2_refiner_best.pth`
+**Test Result:** coarse_mean **9.5987 mm** → refined_mean **3.9961 mm** (≈58.4% improvement)
