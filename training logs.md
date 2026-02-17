@@ -1550,3 +1550,93 @@ Epoch 140: [0.446, 0.400, 0.369, 0.438, 0.430, 0.451, 0.349, 0.554, 0.540]
 - Implement grid search: 9 landmarks × [0.25, 0.30, 0.35, 0.40, 0.45, 0.50, 0.55] = 63 evaluations
 - Focus on fixing Rhinion/Labial Sup regressions in adaptive method
 - Abandon gradient-based radius learning approach
+---
+
+### Independent Radius Grid Search - OVERFITTING ISSUE
+**Date:** 2026-02-17
+**Objective:** Optimize per-landmark radius via independent grid search to fix Rhinion/Labial Sup regressions from adaptive method.
+
+**Configuration:**
+- Landmark optimization order: [7, 8, 3, 0, 2, 1, 4, 5, 6] (by importance)
+- Radius grid: [0.25, 0.30, 0.35, 0.40, 0.45, 0.50, 0.55, 0.60]
+- Method: Sequential optimization per landmark, select radius with best validation error
+- Total evaluations: 72 (9 landmarks × 8 radii)
+
+**Stage 1 Results (K-Fold CV, 200 epochs):**
+- Fold 1: 6.17mm | Fold 2: 5.99mm | Fold 3: 6.63mm | Fold 4: 6.63mm | Fold 5: 7.48mm
+- **CV Mean: 6.58 ± 0.58 mm**
+
+**Stage 2 Grid Search:**
+- Base model validation: 5.09mm (epoch 140)
+- Post-search validation: **4.22mm** (final optimized config)
+- → **17.1% improvement over base** on validation set
+
+**Final Test Results:**
+- Coarse: 7.39mm
+- Refined: **5.38mm**
+- Improvement: **27.22%**
+- ⚠️ **Worse than adaptive method (5.29mm)** by 1.7%
+
+**Final Grid-Searched Radius Configuration:**
+```
+[0.40, 0.30, 0.25, 0.60, 0.30, 0.25, 0.35, 0.55, 0.45]
+```
+
+| Landmark | Adaptive p95 | Grid Search | Change | Impact |
+|----------|--------------|-------------|--------|--------|
+| Glabella (0) | 0.37 | 0.40 | +8% | Neutral |
+| Nasion (1) | 0.33 | 0.30 | -9% | Slight shrink |
+| Rhinion (2) | 0.32 | 0.25 | -22% | ⚠️ Too small |
+| Labial Sup (3) | 0.41 | **0.60** | **+46%** | ✅ Key finding |
+| Subnasale (4) | 0.36 | 0.30 | -17% | Shrink |
+| Alare R (5) | 0.32 | 0.25 | -22% | ⚠️ Too small |
+| Alare L (6) | 0.36 | 0.35 | -3% | Minimal |
+| Zygion L (7) | 0.52 | 0.55 | +6% | Similar |
+| Zygion R (8) | 0.45 | 0.45 | 0% | Unchanged |
+
+**Critical Findings:**
+
+**1. Overfitting Problem:**
+- Validation: 4.22mm vs Test: 5.38mm → **27% gap**
+- Small validation set (~18 samples per fold) led to memorization
+- Sequential optimization created path dependency (later landmarks assume earlier choices are correct)
+
+**2. Counter-Intuitive Results:**
+- Zygions (largest patches in adaptive: 0.51-0.57) shrunk to 0.45-0.55
+- Rhinion/Alare R got smallest patches (0.25) vs adaptive's moderate size
+- Contradicts adaptive method's success pattern (larger patches for high-error landmarks)
+
+**3. Key Insight - Labial Sup Needs Large Patch:**
+- Grid search selected **0.60 for Labial Sup** (largest radius)
+- Adaptive method used 0.41 which caused -8.9% regression
+- Suggests lip region benefits from more context
+
+**4. Test Performance Comparison:**
+
+| Metric | Adaptive | Grid Search | Winner |
+|--------|----------|-------------|--------|
+| Test Error | **5.29mm** | 5.38mm | Adaptive ✅ |
+| Validation Error | 4.53mm | 4.22mm | Grid (overfit) |
+| Improvement | **33.6%** | 27.2% | Adaptive ✅ |
+| Generalization | Strong | Poor | Adaptive ✅ |
+
+**Why Grid Search Failed:**
+1. **Small validation set:** 90 samples ÷ 5 folds = 18 samples → high variance
+2. **Path dependency:** Greedy sequential optimization not globally optimal
+3. **Coarse grid:** 0.05 steps may miss optimal values
+4. **Validation leakage:** Optimized too hard on limited validation data
+
+**Conclusion:**
+- ❌ Grid search performed **1.7% worse** than simple p95-based adaptive method
+- ✅ **Use adaptive method (5.29mm) for production**
+- ✅ Key finding: Consider increasing Labial Sup radius from 0.41 to 0.55-0.60
+- ⚠️ Avoid exhaustive search on small validation sets
+
+**Recommendation - Hybrid Approach:**
+```python
+# Take adaptive radii + apply grid search insight
+radius_hybrid = [0.37, 0.33, 0.35, 0.55, 0.38, 0.37, 0.36, 0.57, 0.51]
+#                                     ↑ Labial Sup: 0.41→0.55 (grid search finding)
+#                          ↑ Rhinion: 0.32→0.35 (fix regression)
+```
+**Expected:** 5.0-5.1mm (3-5% additional improvement over 5.29mm)
