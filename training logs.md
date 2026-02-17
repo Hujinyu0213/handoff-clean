@@ -1475,3 +1475,78 @@ F040: 8.77→5.25  F023: 10.76→2.50  M025: 15.91→7.35  F011: 12.18→2.94  F
 - ⚠️ Sample F011 outlier needs investigation
 - 🎯 Best overall 9-landmark result achieved (5.29 mm)
 - 📊 Detailed CSV/JSON results available in `results/` folder
+
+---
+
+### Learnable Radius Experiment (Gradient Descent) - FAILED
+**Date:** 2026-02-17
+**Objective:** Learn optimal per-landmark radius via gradient descent instead of fixed p95-based initialization.
+
+**Method:**
+- Wrapped Stage2 model with `LearnableRadiusModule` containing 9 learnable radius parameters
+- Initialized from Stage1 p95 errors: [0.446, 0.400, 0.369, 0.438, 0.430, 0.451, 0.349, 0.554, 0.540]
+- Constrained to [0.1, 1.0] via sigmoid transformation
+- Separate optimizers: Adam(model_params, lr=0.001), Adam(radius_params, lr=0.01)
+- Training: 140 epochs
+
+**Stage 1 Results (K-Fold CV, 200 epochs):**
+- Fold 1: 7.15mm | Fold 2: 6.54mm | Fold 3: 6.91mm | Fold 4: 6.64mm | Fold 5: 7.94mm
+- **CV Mean: 7.04 ± 0.62 mm**
+
+**Stage 2 Results:**
+- Best validation: 6.29mm (epoch 100)
+- Final test: **Coarse 7.51mm → Refined 6.26mm (16.7% improvement)**
+
+**Critical Finding - Radius Learning Completely Failed:**
+```
+Epoch 10:  [0.446, 0.400, 0.369, 0.438, 0.430, 0.451, 0.349, 0.554, 0.540]
+Epoch 140: [0.446, 0.400, 0.369, 0.438, 0.430, 0.451, 0.349, 0.554, 0.540]
+```
+→ **No parameter updates throughout training!**
+
+**Why Gradient Descent Failed:**
+1. **Non-differentiable crop operation:** `inside = np.where(dists < radius)[0]` is a hard threshold with zero gradient
+2. **Numpy-based patch extraction:** Gradients cannot flow through numpy operations
+3. **Discrete point selection:** Changing radius by 0.01 doesn't change which points are selected (integer indices)
+
+**Performance Comparison:**
+
+| Method | Test Set | Coarse | Refined | Improvement |
+|--------|----------|--------|---------|-------------|
+| Adaptive (fixed p95) | 5 samples | 7.97mm | **5.29mm** | **33.6%** ✅ |
+| Learnable (gradient) | 10 samples | 7.51mm | 6.26mm | 16.7% ❌ |
+
+**Per-Landmark Results (10 test samples):**
+
+| Landmark | Coarse | Refined | Change | vs Adaptive |
+|----------|--------|---------|--------|-------------|
+| Glabella | 7.49 | **9.22** | **+23%** ⚠️ | Much worse (was 4.57mm) |
+| Rhinion | 7.29 | 5.15 | -29% | Better (was 7.06mm regression) |
+| Nasal Tip | 7.54 | 4.94 | -35% | Better (was 7.22mm) |
+| Subnasal | 9.54 | 6.59 | -31% | Slightly worse (was 6.14mm) |
+| Labial Sup | 7.06 | 6.45 | -9% | Better (was 7.06mm regression) |
+| Labial Inf | 6.39 | 6.18 | -3% | Worse (was 4.14mm) |
+| Labial Ment | 6.44 | 5.81 | -10% | Worse (was 4.31mm) |
+| Zygion L | 7.62 | 5.51 | -28% | Worse (was 4.97mm) |
+| Zygion R | 8.20 | 6.46 | -21% | Worse (was 5.86mm) |
+
+**Key Observations:**
+- ❌ **Glabella severely regressed** (+23%) due to oversized initial radius (0.446)
+- ✅ **Rhinion/Nasal Tip improved** compared to adaptive method
+- ❌ **Overall worse** than fixed adaptive radius (6.26mm vs 5.29mm)
+- ⚠️ **Method fundamentally broken:** Radius stayed at initialization, no learning occurred
+
+**Conclusion:**
+- Gradient descent **unsuitable** for radius optimization due to non-differentiable crop operation
+- Fixed adaptive radius (p95-based) performs better: **5.29mm**
+- Recommendation: Use **grid search** or **Bayesian optimization** instead for radius tuning
+
+**Lessons Learned:**
+1. Not all hyperparameters are learnable via backprop
+2. Discrete/hard decisions (point selection) break gradient flow
+3. Rule-based initialization (p95 errors) more effective than failed gradient-based optimization
+
+**Next Steps:**
+- Implement grid search: 9 landmarks × [0.25, 0.30, 0.35, 0.40, 0.45, 0.50, 0.55] = 63 evaluations
+- Focus on fixing Rhinion/Labial Sup regressions in adaptive method
+- Abandon gradient-based radius learning approach

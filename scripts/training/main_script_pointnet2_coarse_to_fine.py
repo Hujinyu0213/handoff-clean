@@ -61,6 +61,12 @@ SA2_RADII_STAGE2 = [0.1, 0.2, 0.4]
 PATCH_RADIUS = 0.25  # normalized crop radius
 CENTER_JITTER = 0.05  # perturb coarse center during Stage 2 training
 
+SAVE_TEST_PATCHES = True
+SAVE_TEST_RESULTS = True
+PATCH_SAVE_DIR = os.path.join(ROOT_DIR, "results", "patches_test")
+TEST_RESULTS_JSON = os.path.join(ROOT_DIR, "results", "coarse_to_fine_test_results.json")
+TEST_RESULTS_CSV = os.path.join(ROOT_DIR, "results", "coarse_to_fine_test_results.csv")
+
 LOSS_TYPE = "smoothl1"
 WEIGHT_DECAY = 0.0
 ENABLE_DEDUPLICATION = False
@@ -149,7 +155,7 @@ def load_data():
     project_names = sorted([d for d in os.listdir(EXPORT_ROOT) 
                            if os.path.isdir(os.path.join(EXPORT_ROOT, d))])
     
-    feats, labels, scales = [], [], []
+    feats, labels, scales, names = [], [], [], []
     for name in tqdm(project_names, desc="load"):
         pc_path = os.path.join(EXPORT_ROOT, name, "pointcloud_full.npy")
         lm_path = os.path.join(EXPORT_ROOT, name, "nose_landmarks.npy")
@@ -180,10 +186,11 @@ def load_data():
         feats.append(pc_sampled.T)  # (3, N)
         labels.append(label_centered.flatten())
         scales.append(scale_val)
+        names.append(name)
     X = np.stack(feats, axis=0)
     Y = np.stack(labels, axis=0)
     Scales = np.array(scales, dtype=np.float32)
-    return X, Y, Scales
+    return X, Y, Scales, names
 
 
 def predict_coarse(model_stage1, X_np, batch_size=12):
@@ -204,6 +211,16 @@ def compute_error_stats(coarse, gt, scales):
     pct = [50, 80, 90, 95]
     stats_norm = {f"p{p}": float(np.percentile(err_norm, p)) for p in pct}
     stats_mm = {f"p{p}": float(np.percentile(err_mm, p)) for p in pct}
+    return stats_norm, stats_mm
+
+
+def compute_error_stats_per_landmark(coarse, gt, scales):
+    tgt = gt.reshape(-1, NUM_TARGET_POINTS, 3)
+    err_norm = np.linalg.norm(coarse - tgt, axis=2)  # (N, L)
+    err_mm = err_norm * scales[:, None]
+    pct = [50, 80, 90, 95]
+    stats_norm = {f"p{p}": np.percentile(err_norm, p, axis=0).astype(np.float32) for p in pct}
+    stats_mm = {f"p{p}": np.percentile(err_mm, p, axis=0).astype(np.float32) for p in pct}
     return stats_norm, stats_mm
 
 
@@ -234,12 +251,15 @@ class Stage2PatchDataset(Dataset):
         use_gt = False
         if self.mode == "train":
             use_gt = np.random.rand() < self.mix_prob
+        radius = self.radius[lm_idx] if isinstance(self.radius, (list, tuple, np.ndarray)) else self.radius
+        jitter_std = self.jitter_std[lm_idx] if isinstance(self.jitter_std, (list, tuple, np.ndarray)) else self.jitter_std
+
         center_base = gt if use_gt else coarse
-        jitter = np.random.normal(scale=self.jitter_std, size=3) if (self.mode == "train" and self.jitter_std > 0) else 0.0
+        jitter = np.random.normal(scale=jitter_std, size=3) if (self.mode == "train" and jitter_std > 0) else 0.0
         center = center_base + jitter
 
         dists = np.linalg.norm(pc - center, axis=1)
-        inside = np.where(dists < self.radius)[0]
+        inside = np.where(dists < radius)[0]
         if inside.size == 0:
             inside = np.argsort(dists)[: self.n_points]
         if inside.size < self.n_points:
@@ -354,7 +374,7 @@ def train_stage1_kfold(X, Y, Scales):
     stage1_path = os.path.join(MODELS_DIR, "pointnet2_stage1_final.pth")
     torch.save(model_final.state_dict(), stage1_path)
     print(f"saved Stage1: {stage1_path}")
-    return model_final, (X_train_full, Y_train_full, Scales_train_full), (X_test, Y_test, Scales_test)
+    return model_final, (X_train_full, Y_train_full, Scales_train_full), (X_test, Y_test, Scales_test), test_idx
 
 
 def train_stage2(model_stage1, X_train_full, Y_train_full, Scales_train_full, mix_prob=0.5):
@@ -369,11 +389,13 @@ def train_stage2(model_stage1, X_train_full, Y_train_full, Scales_train_full, mi
 
     coarse_tr = predict_coarse(model_stage1, X_tr)
     stats_norm, stats_mm = compute_error_stats(coarse_tr, Y_tr, Scales_tr)
-    jitter_std = max(CENTER_JITTER, stats_norm["p80"])
-    radius_use = max(PATCH_RADIUS, stats_norm["p95"] * 1.2)
+    stats_norm_lm, stats_mm_lm = compute_error_stats_per_landmark(coarse_tr, Y_tr, Scales_tr)
+    jitter_std = np.maximum(CENTER_JITTER, stats_norm_lm["p80"])
+    radius_use = np.maximum(PATCH_RADIUS, stats_norm_lm["p95"] * 1.2)
     print(f"Stage2 tuning from Stage1 errors (normalized): {stats_norm}")
     print(f"Stage2 tuning from Stage1 errors (mm): {stats_mm}")
-    print(f"Stage2 jitter_std set to {jitter_std:.4f}, radius set to {radius_use:.4f} (normalized units)")
+    print(f"Stage2 per-landmark jitter_std (normed): {jitter_std.tolist()}")
+    print(f"Stage2 per-landmark radius (normed): {radius_use.tolist()}")
 
     tr_ds = Stage2PatchDataset(
         X_tr,
@@ -458,20 +480,22 @@ def crop_patch(pc_np, center, radius=PATCH_RADIUS, n_points=PATCH_POINTS):
     return patch.T
 
 
-def refine_batch(model_stage1, model_stage2, X_batch_np, radius=PATCH_RADIUS):
+def refine_batch(model_stage1, model_stage2, X_batch_np, radius=PATCH_RADIUS, return_patches=False):
     model_stage1.eval()
     model_stage2.eval()
     with torch.no_grad():
         pc_t = torch.from_numpy(X_batch_np).float().to(device)
         coarse = model_stage1(pc_t).cpu().numpy().reshape(-1, NUM_TARGET_POINTS, 3)
     refined = []
+    all_patches = [] if return_patches else None
     for i in range(X_batch_np.shape[0]):
         pc_np = X_batch_np[i].T
         coarse_i = coarse[i]
         patches = []
         centers = []
         for j in range(NUM_TARGET_POINTS):
-            patch = crop_patch(pc_np, coarse_i[j], radius=radius)
+            radius_j = radius[j] if isinstance(radius, (list, tuple, np.ndarray)) else radius
+            patch = crop_patch(pc_np, coarse_i[j], radius=radius_j)
             patches.append(patch)
             centers.append(coarse_i[j])
         patches_t = torch.from_numpy(np.stack(patches, axis=0)).float().to(device)
@@ -479,34 +503,93 @@ def refine_batch(model_stage1, model_stage2, X_batch_np, radius=PATCH_RADIUS):
             res = model_stage2(patches_t).cpu().numpy().reshape(-1, 3)
         refined_pts = coarse_i + res
         refined.append(refined_pts)
+        if return_patches:
+            all_patches.append(patches)
+    if return_patches:
+        return np.stack(refined, axis=0), coarse, all_patches
     return np.stack(refined, axis=0), coarse
 
 
 # ---------- Evaluation ----------
-def evaluate_pipeline(model_stage1, model_stage2, X, Y, Scales, radius=PATCH_RADIUS):
-    refined, coarse = refine_batch(model_stage1, model_stage2, X, radius=radius)
+def evaluate_pipeline(model_stage1, model_stage2, X, Y, Scales, radius=PATCH_RADIUS, save_patches=False, save_dir=None, sample_names=None):
+    if save_patches:
+        refined, coarse, all_patches = refine_batch(model_stage1, model_stage2, X, radius=radius, return_patches=True)
+    else:
+        refined, coarse = refine_batch(model_stage1, model_stage2, X, radius=radius)
     tgt = Y.reshape(-1, NUM_TARGET_POINTS, 3)
     l2_coarse = np.linalg.norm(coarse - tgt, axis=2) * Scales[:, None]
     l2_refined = np.linalg.norm(refined - tgt, axis=2) * Scales[:, None]
-    return {
+    metrics = {
         "coarse_mean_mm": float(np.mean(l2_coarse)),
         "refined_mean_mm": float(np.mean(l2_refined)),
         "coarse_per_landmark_mm": np.mean(l2_coarse, axis=0).tolist(),
         "refined_per_landmark_mm": np.mean(l2_refined, axis=0).tolist(),
+        "per_landmark_stats": {
+            "coarse": {
+                "mean": np.mean(l2_coarse, axis=0).tolist(),
+                "median": np.percentile(l2_coarse, 50, axis=0).tolist(),
+                "p90": np.percentile(l2_coarse, 90, axis=0).tolist(),
+                "p95": np.percentile(l2_coarse, 95, axis=0).tolist(),
+            },
+            "refined": {
+                "mean": np.mean(l2_refined, axis=0).tolist(),
+                "median": np.percentile(l2_refined, 50, axis=0).tolist(),
+                "p90": np.percentile(l2_refined, 90, axis=0).tolist(),
+                "p95": np.percentile(l2_refined, 95, axis=0).tolist(),
+            },
+        },
     }
+    if save_patches and save_dir is not None:
+        os.makedirs(save_dir, exist_ok=True)
+        patch_rows = []
+        for i in range(X.shape[0]):
+            sample_name = sample_names[i] if sample_names is not None else f"sample_{i:03d}"
+            sample_dir = os.path.join(save_dir, sample_name)
+            os.makedirs(sample_dir, exist_ok=True)
+            for j in range(NUM_TARGET_POINTS):
+                patch = all_patches[i][j]
+                patch_path = os.path.join(sample_dir, f"lm_{j:02d}.npy")
+                np.save(patch_path, np.array(patch, dtype=np.float32))
+                patch_rows.append(
+                    {
+                        "sample": sample_name,
+                        "landmark_idx": j,
+                        "patch_path": patch_path,
+                        "coarse_mm": float(l2_coarse[i, j]),
+                        "refined_mm": float(l2_refined[i, j]),
+                    }
+                )
+        if SAVE_TEST_RESULTS and patch_rows:
+            df = pd.DataFrame(patch_rows)
+            df.to_csv(TEST_RESULTS_CSV, index=False)
+    return metrics
 
 
 def main():
-    X, Y, Scales = load_data()
-    model_stage1, train_split, test_split = train_stage1_kfold(X, Y, Scales)
+    X, Y, Scales, names = load_data()
+    model_stage1, train_split, test_split, test_idx = train_stage1_kfold(X, Y, Scales)
     X_train_full, Y_train_full, Scales_train_full = train_split
     X_test, Y_test, Scales_test = test_split
+    test_names = [names[i] for i in test_idx]
 
     # train Stage2 on full train+val portion (same 90%)
     model_stage2, radius_use = train_stage2(model_stage1, X_train_full, Y_train_full, Scales_train_full)
 
     # Evaluate on held-out test set
-    metrics = evaluate_pipeline(model_stage1, model_stage2, X_test, Y_test, Scales_test, radius=radius_use)
+    metrics = evaluate_pipeline(
+        model_stage1,
+        model_stage2,
+        X_test,
+        Y_test,
+        Scales_test,
+        radius=radius_use,
+        save_patches=SAVE_TEST_PATCHES,
+        save_dir=PATCH_SAVE_DIR,
+        sample_names=test_names,
+    )
+    if SAVE_TEST_RESULTS:
+        with open(TEST_RESULTS_JSON, "w", encoding="utf-8") as f:
+            json.dump(metrics, f, indent=2)
     print(json.dumps(metrics, indent=2))
 
 

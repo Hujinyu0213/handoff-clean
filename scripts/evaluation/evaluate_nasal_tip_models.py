@@ -190,6 +190,11 @@ def evaluate_model(model, dataloader, model_name, device):
     print(f"\nWorst 5 samples:")
     for rank, idx in enumerate(worst_indices, 1):
         print(f"  {rank}. {sample_names[idx]}: {errors[idx]:.3f} mm")
+
+    # Show all test samples (per-sample error)
+    print("\nAll test samples:")
+    for name, err in zip(sample_names, errors):
+        print(f"  {name}: {err:.3f} mm")
     
     return errors
 
