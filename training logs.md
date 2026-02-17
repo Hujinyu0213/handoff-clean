@@ -1640,3 +1640,68 @@ radius_hybrid = [0.37, 0.33, 0.35, 0.55, 0.38, 0.37, 0.36, 0.57, 0.51]
 #                          ↑ Rhinion: 0.32→0.35 (fix regression)
 ```
 **Expected:** 5.0-5.1mm (3-5% additional improvement over 5.29mm)
+
+---
+
+### Hybrid Radius Final Result (Adaptive + Grid Insight)
+**Date:** 2026-02-17
+
+**Overall Test Performance:**
+- Coarse mean: **8.41 mm**
+- Refined mean: **4.95 mm**
+- Absolute reduction: **3.46 mm**
+- Relative improvement: **41.1%**
+
+**Method Comparison:**
+| Method | Refined Mean Error |
+|--------|--------------------|
+| Adaptive (p95 rule) | 5.29 mm |
+| Grid Search (independent) | 5.38 mm |
+| **Hybrid Radius** | **4.95 mm** |
+
+**Real Landmark Names (L0-L8):**
+- L0: Glabella
+- L1: Nasion
+- L2: Rhinion
+- L3: Nasal Tip
+- L4: Subnasale
+- L5: Alare (R)
+- L6: Alare (L)
+- L7: Zygion (R)
+- L8: Zygion (L)
+
+**Per-Landmark Error (mm):**
+| Landmark | Coarse | Refined | Improvement |
+|----------|--------|---------|-------------|
+| Glabella | 8.66 | 5.08 | -41.4% |
+| Nasion | 7.36 | 4.09 | -44.5% |
+| Rhinion | 7.64 | 7.02 | -8.1% |
+| Nasal Tip | 8.55 | 3.97 | -53.5% |
+| Subnasale | 8.16 | 4.10 | -49.7% |
+| Alare (R) | 7.39 | 4.05 | -45.1% |
+| Alare (L) | 7.34 | 4.51 | -38.6% |
+| Zygion (R) | 9.37 | 6.08 | -35.2% |
+| Zygion (L) | 11.21 | 5.64 | -49.6% |
+
+**Patch Radius per Landmark (normalized):**
+| Landmark | Hybrid Radius | Adaptive Radius | Grid Radius |
+|----------|---------------|-----------------|-------------|
+| Glabella | 0.37 | 0.373 | 0.40 |
+| Nasion | 0.33 | 0.328 | 0.30 |
+| Rhinion | 0.35 | 0.322 | 0.25 |
+| Nasal Tip | 0.55 | 0.413 | 0.60 |
+| Subnasale | 0.38 | 0.376 | 0.30 |
+| Alare (R) | 0.37 | 0.373 | 0.25 |
+| Alare (L) | 0.36 | 0.362 | 0.35 |
+| Zygion (R) | 0.57 | 0.567 | 0.55 |
+| Zygion (L) | 0.51 | 0.509 | 0.45 |
+
+**Patch Sampling Settings:**
+- Per-patch points: **512**
+- Full-cloud input points: **8192**
+
+**Key Findings:**
+1. Hybrid gives the best refined result in this run (**4.95 mm**).
+2. Largest gain: **Nasal Tip (-53.5%)**.
+3. Weakest gain: **Rhinion (-8.1%)**, still the main bottleneck.
+4. All 9 landmarks improve at mean level in this hybrid run.
