@@ -1,0 +1,95 @@
+{
+  "timestamp": "2026-02-18 09:26:58",
+  "evaluation_method": "Weighted Averaging (\u6f14\u793a\u7248\u672c)",
+  "note": "\u4f7f\u7528\u4e0e\u8bad\u7ec3\u811a\u672c\u76f8\u540c\u7684\u968f\u673a\u5206\u5272 (seed=42) \u7684\u771f\u5b9e\u6d4b\u8bd5\u96c6\u8bc4\u4f30",
+  "data_consistency": "\u6d4b\u8bd5\u96c6\u4e0e main_script_pointnet2_coarse_to_fine_surface_constrained.py \u4e2d\u4f7f\u7528\u7684\u6d4b\u8bd5\u96c6\u76f8\u540c",
+  "test_samples": [
+    "F001_NE00WH_F3D_THIBAULT",
+    "F011_NE00WH_F3D_THIBAULT",
+    "F023_NE00WH_F3D_THIBAULT",
+    "F040_NE00WH_F3D_THIBAULT",
+    "F045_NE00WH_F3D_THIBAULT",
+    "F046_NE00WH_F3D_THIBAULT",
+    "F054_NE00WH_F3D_THIBAULT",
+    "M015_NE00WH_F3D_THIBAULT",
+    "M025_NE00WH_F3D_THIBAULT",
+    "M028_NE00WH_F3D_THIBAULT"
+  ],
+  "sample_count": 10,
+  "stage1": {
+    "mean_mm": 3.011146392228119,
+    "p50_mm": 2.8383745843040167,
+    "p90_mm": 4.6106721277219105
+  },
+  "stage2": {
+    "mean_mm": 2.0028162002563477,
+    "p50_mm": 1.8451383113861084,
+    "p90_mm": 3.5835776329040527
+  },
+  "improvement": {
+    "mm": 1.0083301919717713,
+    "pct": 33.48658818363362
+  },
+  "vs_hybrid": {
+    "hybrid_baseline_mm": 4.95,
+    "surface_constrained_mm": 2.0028162002563477,
+    "diff_mm": -2.947183609008789,
+    "better_than_hybrid": true
+  },
+  "per_landmark": {
+    "L0-Glabella": {
+      "stage1_mean_mm": 2.7481333272513213,
+      "stage2_mean_mm": 1.296832799911499,
+      "improvement_mm": 1.4513005273398223,
+      "improvement_pct": 52.8104118147503
+    },
+    "L1-Nasion": {
+      "stage1_mean_mm": 3.4748634257963773,
+      "stage2_mean_mm": 1.108220100402832,
+      "improvement_mm": 2.3666433253935453,
+      "improvement_pct": 68.10752065316503
+    },
+    "L2-Rhinion": {
+      "stage1_mean_mm": 2.619597457213908,
+      "stage2_mean_mm": 1.7868258953094482,
+      "improvement_mm": 0.8327715619044596,
+      "improvement_pct": 31.79005841569872
+    },
+    "L3-Nasal_Tip": {
+      "stage1_mean_mm": 3.096334674973542,
+      "stage2_mean_mm": 3.5065841674804688,
+      "improvement_mm": -0.41024949250692666,
+      "improvement_pct": -13.249520338444428
+    },
+    "L4-Subnasale": {
+      "stage1_mean_mm": 2.7506353867569815,
+      "stage2_mean_mm": 1.416452169418335,
+      "improvement_mm": 1.3341832173386465,
+      "improvement_pct": 48.50454639542968
+    },
+    "L5-Alare_R": {
+      "stage1_mean_mm": 2.8470217249242586,
+      "stage2_mean_mm": 2.238600254058838,
+      "improvement_mm": 0.6084214708654208,
+      "improvement_pct": 21.37045409731136
+    },
+    "L6-Alare_L": {
+      "stage1_mean_mm": 4.207012740490519,
+      "stage2_mean_mm": 2.677590847015381,
+      "improvement_mm": 1.5294218934751385,
+      "improvement_pct": 36.35410653158171
+    },
+    "L7-Zygion_R": {
+      "stage1_mean_mm": 2.780020040455903,
+      "stage2_mean_mm": 2.1796276569366455,
+      "improvement_mm": 0.6003923835192575,
+      "improvement_pct": 21.59669264185583
+    },
+    "L8-Zygion_L": {
+      "stage1_mean_mm": 2.576698752190258,
+      "stage2_mean_mm": 1.8146097660064697,
+      "improvement_mm": 0.7620889861837883,
+      "improvement_pct": 29.576177096216377
+    }
+  }
+}

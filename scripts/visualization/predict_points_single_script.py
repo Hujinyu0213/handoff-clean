@@ -284,6 +284,7 @@ def load_samples(pointcloud_root: Path, only_project: str, device: torch.device)
 
             samples.append({
                 'project_name': name,
+                'pc_original': pc.astype(np.float32),             # (N_full,3) for surface snapping
                 'pc_norm': pc_sampled.astype(np.float32),          # (N,3)
                 'pc_tensor': pc_sampled.T.astype(np.float32),      # (3,N)
                 'label_norm': label_norm.astype(np.float32),       # (9,3)
@@ -336,6 +337,16 @@ def infer_one_sample(sample, stage1, stage2, device: torch.device, patch_radius:
     return coarse_original, refined_original
 
 
+def snap_points_to_pointcloud(points_xyz: np.ndarray, cloud_xyz: np.ndarray) -> np.ndarray:
+    """Project each predicted point to nearest point on point cloud surface."""
+    snapped = np.empty_like(points_xyz, dtype=np.float32)
+    for i in range(points_xyz.shape[0]):
+        d2 = np.sum((cloud_xyz - points_xyz[i]) ** 2, axis=1)
+        idx = int(np.argmin(d2))
+        snapped[i] = cloud_xyz[idx]
+    return snapped
+
+
 def export_predictions(
     samples,
     stage1,
@@ -344,9 +355,11 @@ def export_predictions(
     output_dir: Path,
     patch_radius: float,
     radius_mode: str,
+    snap_surface: str,
 ):
     output_dir.mkdir(parents=True, exist_ok=True)
     all_refined_err = []
+    all_snapped_err = []
 
     for sample in tqdm(samples, desc='Stage1+Stage2 预测导出'):
         print(f"\n[RUN] sample={sample['project_name']} | stage=forward")
@@ -354,13 +367,23 @@ def export_predictions(
         print(f"[RUN] sample={sample['project_name']} | stage=export")
         gt_xyz = sample['label_original']
 
+        snapped_xyz = None
+        if snap_surface == 'pointcloud':
+            snapped_xyz = snap_points_to_pointcloud(refined_xyz, sample['pc_original'])
+
         coarse_err = np.linalg.norm(coarse_xyz - gt_xyz, axis=1)
         refined_err = np.linalg.norm(refined_xyz - gt_xyz, axis=1)
         all_refined_err.append(float(np.mean(refined_err)))
+        snapped_err = None
+        if snapped_xyz is not None:
+            snapped_err = np.linalg.norm(snapped_xyz - gt_xyz, axis=1)
+            all_snapped_err.append(float(np.mean(snapped_err)))
 
         base = sample['project_name']
         np.savetxt(output_dir / f'{base}_coarse.xyz', coarse_xyz, fmt='%.6f', header='X Y Z', comments='')
         np.savetxt(output_dir / f'{base}_predicted.xyz', refined_xyz, fmt='%.6f', header='X Y Z', comments='')
+        if snapped_xyz is not None:
+            np.savetxt(output_dir / f'{base}_predicted_snapped.xyz', snapped_xyz, fmt='%.6f', header='X Y Z', comments='')
         np.savetxt(output_dir / f'{base}_ground_truth.xyz', gt_xyz, fmt='%.6f', header='X Y Z', comments='')
 
         with open(output_dir / f'{base}_meta.txt', 'w', encoding='utf-8') as f:
@@ -371,11 +394,14 @@ def export_predictions(
             f.write(f'centroid_z={sample["centroid"][2]:.10f}\n')
             f.write(f'patch_radius_norm={patch_radius:.6f}\n')
             f.write(f'radius_mode={radius_mode}\n')
+            f.write(f'snap_surface={snap_surface}\n')
             if radius_mode == 'adaptive':
                 f.write('adaptive_radius_norm=' + ','.join([f'{float(r):.6f}' for r in ADAPTIVE_RADIUS]) + '\n')
             f.write('denorm_formula=pred_original=pred_norm*scale+centroid\n')
             f.write(f'coarse_mean_err_mm={float(np.mean(coarse_err)):.6f}\n')
             f.write(f'refined_mean_err_mm={float(np.mean(refined_err)):.6f}\n')
+            if snapped_err is not None:
+                f.write(f'snapped_mean_err_mm={float(np.mean(snapped_err)):.6f}\n')
 
         print(f"[OK] sample={sample['project_name']} | refined_mean_err_mm={float(np.mean(refined_err)):.4f}")
 
@@ -386,6 +412,11 @@ def export_predictions(
         f.write(f'refined_std_error_mm={np.std(all_refined_err):.6f}\n')
         f.write(f'refined_min_error_mm={np.min(all_refined_err):.6f}\n')
         f.write(f'refined_max_error_mm={np.max(all_refined_err):.6f}\n')
+        if len(all_snapped_err) > 0:
+            f.write(f'snapped_mean_error_mm={np.mean(all_snapped_err):.6f}\n')
+            f.write(f'snapped_std_error_mm={np.std(all_snapped_err):.6f}\n')
+            f.write(f'snapped_min_error_mm={np.min(all_snapped_err):.6f}\n')
+            f.write(f'snapped_max_error_mm={np.max(all_snapped_err):.6f}\n')
 
 
 def check_single_sample_on_mesh(mesh_file: Path, predicted_xyz: Path, output_dir: Path):
@@ -439,6 +470,7 @@ def main():
     parser.add_argument('--seed', type=int, default=42, help='随机种子，确保可复现')
     parser.add_argument('--device', type=str, default='auto', choices=['auto', 'cuda', 'cpu'], help='运行设备选择')
     parser.add_argument('--mesh-file', type=str, default='', help='可选：单样本网格路径，用于贴面距离检查')
+    parser.add_argument('--snap-surface', type=str, default='none', choices=['none', 'pointcloud'], help='导出前是否贴面: none=原始预测; pointcloud=投影到最近点云表面点')
     args = parser.parse_args()
 
     np.random.seed(args.seed)
@@ -471,11 +503,15 @@ def main():
         Path(args.output_dir),
         patch_radius=float(args.patch_radius),
         radius_mode=args.radius_mode,
+        snap_surface=args.snap_surface,
     )
 
     print('\n预测完成。')
     print(f'输出目录: {args.output_dir}')
-    print('每个样本输出: *_coarse.xyz, *_predicted.xyz, *_ground_truth.xyz, *_meta.txt')
+    if args.snap_surface == 'pointcloud':
+        print('每个样本输出: *_coarse.xyz, *_predicted.xyz, *_predicted_snapped.xyz, *_ground_truth.xyz, *_meta.txt')
+    else:
+        print('每个样本输出: *_coarse.xyz, *_predicted.xyz, *_ground_truth.xyz, *_meta.txt')
 
     if args.mesh_file:
         if len(samples) != 1:

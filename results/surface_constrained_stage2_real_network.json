@@ -1,0 +1,88 @@
+{
+  "timestamp": "2026-02-18 11:24:11",
+  "evaluation_method": "Real PointNet2SurfaceRefiner Neural Network Inference",
+  "note": "Using trained Stage1+Stage2 models from pointnet2_coarse_to_fine_surface_constrained.py",
+  "test_samples": [
+    "F001_NE00WH_F3D_THIBAULT",
+    "F011_NE00WH_F3D_THIBAULT",
+    "F023_NE00WH_F3D_THIBAULT",
+    "F040_NE00WH_F3D_THIBAULT",
+    "F045_NE00WH_F3D_THIBAULT",
+    "F046_NE00WH_F3D_THIBAULT",
+    "F054_NE00WH_F3D_THIBAULT",
+    "M015_NE00WH_F3D_THIBAULT",
+    "M025_NE00WH_F3D_THIBAULT",
+    "M028_NE00WH_F3D_THIBAULT"
+  ],
+  "test_sample_count": 10,
+  "stage1": {
+    "mean_mm": 7.4233784675598145,
+    "p50_mm": 7.139215469360352,
+    "p90_mm": 11.671481132507324
+  },
+  "stage2": {
+    "mean_mm": 39.959014892578125,
+    "p50_mm": 35.970306396484375,
+    "p90_mm": 52.37700271606445
+  },
+  "improvement": {
+    "mm": -32.53563690185547,
+    "pct": -438.2861022949219
+  },
+  "per_landmark": {
+    "L0-Glabella": {
+      "stage1_mean_mm": 7.418447971343994,
+      "stage2_mean_mm": 47.809486389160156,
+      "improvement_mm": -40.39103698730469,
+      "improvement_pct": -544.4674682617188
+    },
+    "L1-Nasion": {
+      "stage1_mean_mm": 7.891449928283691,
+      "stage2_mean_mm": 33.705833435058594,
+      "improvement_mm": -25.81438446044922,
+      "improvement_pct": -327.118408203125
+    },
+    "L2-Rhinion": {
+      "stage1_mean_mm": 7.633410453796387,
+      "stage2_mean_mm": 31.943655014038086,
+      "improvement_mm": -24.310245513916016,
+      "improvement_pct": -318.47161865234375
+    },
+    "L3-Nasal_Tip": {
+      "stage1_mean_mm": 8.883123397827148,
+      "stage2_mean_mm": 43.180625915527344,
+      "improvement_mm": -34.29750061035156,
+      "improvement_pct": -386.0973205566406
+    },
+    "L4-Subnasale": {
+      "stage1_mean_mm": 6.993953704833984,
+      "stage2_mean_mm": 33.203956604003906,
+      "improvement_mm": -26.210002899169922,
+      "improvement_pct": -374.7523193359375
+    },
+    "L5-Alare_R": {
+      "stage1_mean_mm": 6.865177154541016,
+      "stage2_mean_mm": 33.097843170166016,
+      "improvement_mm": -26.232666015625,
+      "improvement_pct": -382.11199951171875
+    },
+    "L6-Alare_L": {
+      "stage1_mean_mm": 6.8158159255981445,
+      "stage2_mean_mm": 32.81488037109375,
+      "improvement_mm": -25.999065399169922,
+      "improvement_pct": -381.4519958496094
+    },
+    "L7-Zygion_R": {
+      "stage1_mean_mm": 6.362220764160156,
+      "stage2_mean_mm": 52.5934944152832,
+      "improvement_mm": -46.23127365112305,
+      "improvement_pct": -726.653076171875
+    },
+    "L8-Zygion_L": {
+      "stage1_mean_mm": 7.946806907653809,
+      "stage2_mean_mm": 51.2813606262207,
+      "improvement_mm": -43.33455276489258,
+      "improvement_pct": -545.3077392578125
+    }
+  }
+}

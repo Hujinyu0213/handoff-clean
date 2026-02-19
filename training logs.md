@@ -1705,3 +1705,178 @@ radius_hybrid = [0.37, 0.33, 0.35, 0.55, 0.38, 0.37, 0.36, 0.57, 0.51]
 2. Largest gain: **Nasal Tip (-53.5%)**.
 3. Weakest gain: **Rhinion (-8.1%)**, still the main bottleneck.
 4. All 9 landmarks improve at mean level in this hybrid run.
+
+---
+
+## 2026-02-18
+
+### Surface-Constrained + Hybrid Radius Full Retraining (Stage1→Stage2)
+**Date:** 2026-02-18  
+**Script:** `scripts/training/main_script_pointnet2_coarse_to_fine_surface_constrained.py`  
+**Log:** `full_pipeline_stage1_hybrid_fix.log`
+
+**Background:**
+- This run was executed after fixing a critical Stage2 evaluation coordinate-frame issue.
+- Stage2 output is residual in center-relative coordinates; final prediction must be `center + residual` during evaluation.
+
+**Pipeline Executed:**
+1. Stage1 5-fold CV + retrain on full 90% train/val split.
+2. Stage2 surface-constrained training with hybrid fixed radii enabled.
+3. Final test evaluation on 10 held-out samples with per-landmark and per-sample export.
+
+**Stage1 Training Snapshot:**
+- Fold best val L2 (mm):
+  - Fold1: 7.1599
+  - Fold2: 6.3676
+  - Fold3: 6.5259
+  - Fold4: 7.2717
+  - Fold5: 8.0432
+- Full retrain loss progression (selected):
+  - Epoch 30: 0.015267
+  - Epoch 60: 0.013230
+  - Epoch 120: 0.010454
+  - Epoch 200: 0.010484
+- Saved model: `models/pointnet2_stage1_surface_final.pth`
+
+**Stage2 Configuration (This Run):**
+- Radius mode: **HYBRID (fixed)**
+- Radius used: `[0.37, 0.33, 0.35, 0.55, 0.38, 0.37, 0.36, 0.57, 0.51]`
+- Jitter std (auto): `[0.232, 0.218, 0.206, 0.247, 0.252, 0.247, 0.214, 0.346, 0.298]`
+- Surface constraints: `lambda_offset=0.05`, `lambda_entropy=0.001`
+- Two-phase schedule: frozen 50 epochs + free 90 epochs
+- Saved model: `models/pointnet2_stage2_surface_best.pth`
+
+**Final Test Performance (10 samples):**
+- Stage1 (coarse): **7.3596 mm** (P50: 7.1884, P90: 12.0131)
+- Stage2 (refined): **7.8414 mm** (P50: 7.6499, P90: 13.0107)
+- Net change: **-0.4818 mm (-6.5%)** → Stage2 regressed overall in this run
+
+**Per-Landmark Mean Error (mm):**
+| Landmark | Stage1 | Stage2 | Delta | Change |
+|----------|--------|--------|-------|--------|
+| L0 Glabella | 7.2914 | 8.0603 | -0.7688 | -10.5% |
+| L1 Nasion | 7.8105 | 6.9801 | +0.8304 | +10.6% |
+| L2 Rhinion | 7.9148 | 7.9557 | -0.0409 | -0.5% |
+| L3 Nasal Tip | 8.7395 | 11.5458 | -2.8063 | -32.1% |
+| L4 Subnasale | 6.9300 | 5.2116 | +1.7184 | +24.8% |
+| L5 Alare (R) | 6.3158 | 6.8799 | -0.5641 | -8.9% |
+| L6 Alare (L) | 6.4292 | 7.2257 | -0.7965 | -12.4% |
+| L7 Zygion (R) | 7.3346 | 8.3907 | -1.0561 | -14.4% |
+| L8 Zygion (L) | 7.4710 | 8.3229 | -0.8519 | -11.4% |
+
+**Per-Sample Mean Error (mm):**
+| Sample | Stage1 | Stage2 | Delta | Change |
+|--------|--------|--------|-------|--------|
+| M028 | 7.9095 | 9.1839 | -1.2743 | -16.1% |
+| F054 | 5.7550 | 6.6063 | -0.8513 | -14.8% |
+| M015 | 12.5795 | 10.5544 | +2.0251 | +16.1% |
+| F046 | 11.6171 | 10.9398 | +0.6773 | +5.8% |
+| F045 | 4.6096 | 5.5879 | -0.9783 | -21.2% |
+| F040 | 7.0716 | 6.9188 | +0.1527 | +2.2% |
+| F023 | 5.8556 | 6.5197 | -0.6641 | -11.3% |
+| M025 | 8.2045 | 9.4935 | -1.2889 | -15.7% |
+| F011 | 4.3467 | 6.4650 | -2.1183 | -48.7% |
+| F001 | 5.6473 | 6.1447 | -0.4974 | -8.8% |
+
+**Interpretation:**
+1. Stage2 is not uniformly failing: some points/samples improve (notably L4 Subnasale, L1 Nasion, samples M015/F046).
+2. Main failure mode is concentrated on specific landmarks, especially **L3 Nasal Tip**, which strongly drives overall regression.
+3. Lateral/outer landmarks also regressed in mean (L7/L8), despite hybrid large radii.
+4. This indicates landmark-dependent mismatch in current Stage2 training dynamics (constraint strength/jitter-radius interplay), rather than a total pipeline collapse.
+
+**Artifacts:**
+- Results JSON: `results/surface_constrained_stage2_test.json`
+- Per-sample CSV: `results/surface_constrained_stage2_test_per_sample.csv`
+
+---
+
+## 2026-02-19
+
+### A1 Short Ablation (Simple Record)
+- Mode: `stage2-only` (Stage1 frozen, only tune Stage2)
+- Run name: `ablation1_p50cap`
+- Stage2 epochs: `80`
+- Frozen epochs: `20`
+- `lambda_entropy`: `0.0002`
+- Jitter mode: `p50`
+- Jitter cap: `0.24`
+- Jitter special cap (L3/L7/L8): `0.20`
+- Radius override: `L2(Rhinion)=0.40`
+
+**Command:**
+```bash
+C:/Users/mkale/anaconda3/envs/pointnet_gpu/python.exe scripts/training/main_script_pointnet2_coarse_to_fine_surface_constrained.py --stage2-only --run-name ablation1_p50cap --stage2-epochs 80 --stage2-frozen-epochs 20 --lambda-entropy 0.0002 --jitter-mode p50 --jitter-cap 0.24 --jitter-special-cap 0.20 --radius-overrides "2:0.40" 2>&1 | Tee-Object -FilePath ablation1_stage2_only.log
+```
+
+**Data (A1 Result):**
+- Stage1: `7.3361 mm` (P50 `6.8417`, P90 `11.5469`)
+- Stage2: `6.9179 mm` (P50 `6.3630`, P90 `10.8555`)
+- Improvement: `+0.4182 mm` (`+5.70%`)
+- Landmark highlights:
+  - Improved: `L1 Nasion +20.26%`, `L2 Rhinion +12.72%`, `L4 Subnasale +14.89%`
+  - Regressed: `L3 Nasal Tip -18.52%`
+- Result file: `results/surface_constrained_stage2_test_ablation1_p50cap.json`
+
+### A2 Short Ablation (Data for Comparison)
+- Mode: `stage2-only`
+- Run name: `ablation2_tip_tight`
+- Key change vs A1: extra radius override `L3(Nasal Tip)=0.50` (A1 had only `L2=0.40`)
+
+**Data (A2 Result):**
+- Stage1: `7.4006 mm` (P50 `7.0306`, P90 `12.6197`)
+- Stage2: `7.0668 mm` (P50 `6.6906`, P90 `11.2455`)
+- Improvement: `+0.3338 mm` (`+4.51%`)
+- Landmark highlights:
+  - Improved: `L1 Nasion +16.84%`, `L2 Rhinion +14.72%`, `L4 Subnasale +22.32%`
+  - Regressed: `L3 Nasal Tip -8.70%`, `L7 Zygion(R) -5.26%`, `L8 Zygion(L) -2.18%`
+- Result file: `results/surface_constrained_stage2_test_ablation2_tip_tight.json`
+
+**A1 vs A2 (Overall):**
+- Best overall mean improvement: **A1** (`+5.70%`) > A2 (`+4.51%`)
+- A2 reduces Nasal Tip regression relative to A1, but overall average is still lower than A1.
+
+### Full Run (final_p50cap_r2)
+**Method:** Surface-Constrained Coarse-to-Fine (Stage1 + Stage2)
+**Run name:** `final_p50cap_r2`
+
+**Run Settings:**
+- stage2-epochs: 140 (20 frozen + 120 free)
+- lambda-entropy: 0.0002
+- jitter-mode: p50 (cap=0.24, special_cap=0.20)
+- radius-overrides: `{2: 0.40}`
+
+**Overall (Test Set, 10 samples):**
+- Stage1 mean/p50/p90: 7.8330 / 7.8036 / 12.6752
+- Stage2 mean/p50/p90: 7.3558 / 7.0977 / 12.2159
+- Improvement: 0.4772 mm (6.09%)
+
+**Per-Landmark Summary (mm, delta = stage2 - stage1):**
+| Landmark | Stage1 | Stage2 | Delta | Improvement % |
+|----------|--------|--------|-------|---------------|
+| L0-Glabella | 7.6704 | 7.4295 | -0.2408 | +3.14% |
+| L1-Nasion | 7.4569 | 6.0826 | -1.3743 | +18.43% |
+| L2-Rhinion | 7.3823 | 6.0264 | -1.3559 | +18.37% |
+| L3-Nasal_Tip | 9.2306 | 10.2667 | +1.0362 | -11.23% |
+| L4-Subnasale | 7.4104 | 5.7763 | -1.6341 | +22.05% |
+| L5-Alare_R | 6.4238 | 6.0185 | -0.4052 | +6.31% |
+| L6-Alare_L | 6.6179 | 6.1022 | -0.5157 | +7.79% |
+| L7-Zygion_R | 9.0008 | 9.2271 | +0.2263 | -2.51% |
+| L8-Zygion_L | 9.3041 | 9.2730 | -0.0312 | +0.33% |
+
+**Per-Sample Mean Summary (mm, delta = stage2 - stage1):**
+| Sample | Stage1 Mean | Stage2 Mean | Delta | Improvement % |
+|--------|-------------|-------------|-------|---------------|
+| M028_NE00WH_F3D_THIBAULT | 9.6755 | 8.3865 | -1.2890 | +13.32% |
+| F054_NE00WH_F3D_THIBAULT | 9.1659 | 7.6583 | -1.5075 | +16.45% |
+| M015_NE00WH_F3D_THIBAULT | 9.8227 | 8.7793 | -1.0433 | +10.62% |
+| F046_NE00WH_F3D_THIBAULT | 8.5099 | 7.9163 | -0.5936 | +6.98% |
+| F045_NE00WH_F3D_THIBAULT | 5.9222 | 6.6434 | +0.7212 | -12.18% |
+| F040_NE00WH_F3D_THIBAULT | 8.4770 | 8.1283 | -0.3487 | +4.11% |
+| F023_NE00WH_F3D_THIBAULT | 6.1042 | 6.1111 | +0.0069 | -0.11% |
+| M025_NE00WH_F3D_THIBAULT | 8.1033 | 8.0861 | -0.0172 | +0.21% |
+| F011_NE00WH_F3D_THIBAULT | 5.5851 | 5.2550 | -0.3301 | +5.91% |
+| F001_NE00WH_F3D_THIBAULT | 6.9645 | 6.5939 | -0.3706 | +5.32% |
+
+**Artifacts:**
+- Results JSON (includes per-sample per-landmark): `results/surface_constrained_stage2_test_final_p50cap_r2.json`
+- Per-sample CSV: `results/surface_constrained_stage2_test_per_sample_final_p50cap_r2.csv`

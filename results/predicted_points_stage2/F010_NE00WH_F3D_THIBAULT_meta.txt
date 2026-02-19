@@ -1,0 +1,11 @@
+project=F010_NE00WH_F3D_THIBAULT
+scale=34.0560607910
+centroid_x=7.2510862350
+centroid_y=47.9162025452
+centroid_z=62.1629028320
+patch_radius_norm=0.250000
+radius_mode=adaptive
+adaptive_radius_norm=0.373000,0.328000,0.322000,0.413000,0.376000,0.373000,0.362000,0.567000,0.509000
+denorm_formula=pred_original=pred_norm*scale+centroid
+coarse_mean_err_mm=6.977636
+refined_mean_err_mm=3.323584
