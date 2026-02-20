@@ -1880,3 +1880,30 @@ C:/Users/mkale/anaconda3/envs/pointnet_gpu/python.exe scripts/training/main_scri
 **Artifacts:**
 - Results JSON (includes per-sample per-landmark): `results/surface_constrained_stage2_test_final_p50cap_r2.json`
 - Per-sample CSV: `results/surface_constrained_stage2_test_per_sample_final_p50cap_r2.csv`
+
+---
+
+## 2026-02-20
+
+### Activity 1: Inter-Annotator (Human) Error Analysis
+**Objective:** Establish human error baseline from 3 independent annotators (Hou, Hu, Ti) across 10 subjects (m1-m10), 21 landmarks each.
+
+**Per-Landmark Mean Error (9 trained anatomical landmarks, mm):**
+| Landmark | Mean | Std |
+|---|---|---|
+| Glabella | 3.812 | 2.091 |
+| Nasion | 3.032 | 1.981 |
+| Rhinion | 2.916 | 1.744 |
+| Nasal Tip | 1.987 | 1.205 |
+| Subnasale | 1.351 | 0.866 |
+| Alare (R) | 5.625 | 3.595 |
+| Alare (L) | 3.771 | 2.562 |
+| Zygion (R) | 6.011 | 3.226 |
+| Zygion (L) | 7.093 | 3.790 |
+
+**Summary:**
+- Mean human error (9 trained landmarks): **3.955 mm**
+- Mean human error (all 21 landmarks): **3.945 mm**
+- Hardest to annotate: Zygion (L) at 7.09 mm
+- Most consistent: Subnasale at 1.35 mm
+- Script: `analysis_code/inter_annotator_error.py`

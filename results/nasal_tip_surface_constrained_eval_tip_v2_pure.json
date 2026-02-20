@@ -1,0 +1,19 @@
+{
+  "coarse_mean_mm": 8.376707077026367,
+  "refined_mean_mm": 9.7001314163208,
+  "improvement_mm": -1.3234243392944336,
+  "improvement_pct": -15.798860549926758,
+  "radius_use_norm": 0.55,
+  "test_samples": [
+    "M028_NE00WH_F3D_THIBAULT",
+    "F054_NE00WH_F3D_THIBAULT",
+    "M015_NE00WH_F3D_THIBAULT",
+    "F046_NE00WH_F3D_THIBAULT",
+    "F045_NE00WH_F3D_THIBAULT",
+    "F040_NE00WH_F3D_THIBAULT",
+    "F023_NE00WH_F3D_THIBAULT",
+    "M025_NE00WH_F3D_THIBAULT",
+    "F011_NE00WH_F3D_THIBAULT",
+    "F001_NE00WH_F3D_THIBAULT"
+  ]
+}
