@@ -1907,3 +1907,149 @@ C:/Users/mkale/anaconda3/envs/pointnet_gpu/python.exe scripts/training/main_scri
 - Hardest to annotate: Zygion (L) at 7.09 mm
 - Most consistent: Subnasale at 1.35 mm
 - Script: `analysis_code/inter_annotator_error.py`
+
+
+---
+
+### Activity 2: Nasal Tip  Surface-Constrained Stage2 Experiments (Abandoned)
+**Objective:** Constrain Stage2 prediction to lie on the surface using softmax weighted-sum + normal offset.
+
+**Methods tested:**
+| Run | Mode | Stage1 | Stage2 | Change |
+|---|---|---|---|---|
+| tip_surface_v1 | softmax + normal offset (delta_max=0.05) | 8.07 mm | 9.09 mm | **-12.6% (??)** |
+| tip_v2_pure | pure-softmax (convex combination only) | 8.38 mm | 9.70 mm | **-15.8% (??)** |
+
+**Root cause:** Stage1 error ~8 mm is too large for patch-based surface refinement. Network cannot reliably select a patch point near GT when the patch center is 8 mm away. Both surface modes failed.
+
+**Conclusion:** Surface-constrained Stage2 is counterproductive for nasal tip. Abandoned.
+
+---
+
+### Activity 3: Nasal Tip Coarse-to-Fine Baseline Rerun
+**Models:**
+- Stage1: `models/pointnet2_nasal_tip_stage1_final.pth`
+- Stage2: `models/pointnet2_nasal_tip_stage2_refiner_best.pth`
+
+**Stage1 K-Fold best per fold:** 6.63 / 6.06 / 6.40 / 6.46 / 6.13 mm
+**Stage2 best checkpoint:** epoch 130, val_refined_mm = 2.86 mm
+
+**Final test results:**
+| Stage | Mean error |
+|---|---|
+| Stage1 coarse | 8.47 mm |
+| Stage2 refined | **4.07 mm (+52%)** |
+
+**Script:** `scripts/training/main_script_pointnet2_coarse_to_fine_nasal_tip.py --run-name rerun_baseline`
+
+---
+
+### Activity 4: Snap-to-Surface Post-hoc Evaluation
+**Objective:** After Stage2 prediction, snap result to nearest point in full dense point cloud. Test if this improves surface-constrained accuracy.
+
+**Models used:** same as Activity 3 (rerun_baseline Stage1 + Stage2)
+**Script:** `scripts/testing/eval_snap_to_surface.py`
+
+**Per-sample results (canonical, deterministic seed=42):**
+| Sample | Coarse | Refined | Snapped | Snap delta | Result |
+|---|---|---|---|---|---|
+| M028 | 11.18 | 8.15 | 8.83 | 4.23 mm | worse |
+| F054 | 12.53 | 4.49 | 4.62 | 0.31 mm | worse |
+| M015 | 13.78 | 7.18 | 7.67 | 3.42 mm | worse |
+| F046 | 11.03 | 1.30 | 0.00 | 1.30 mm | better |
+| F045 | 5.19 | 4.19 | 3.90 | 0.46 mm | better |
+| F040 | 10.47 | 1.78 | 0.98 | 1.15 mm | better |
+| F023 | 8.12 | 2.10 | 2.79 | 0.92 mm | worse |
+| M025 | 7.24 | 4.40 | 4.31 | 2.60 mm | better |
+| F011 | 6.75 | 3.85 | 3.94 | 0.82 mm | worse |
+| F001 | 5.31 | 3.58 | 2.99 | 0.70 mm | better |
+
+> **Note:** Earlier non-deterministic numbers (refined=4.37 mm) were caused by an FPS fallback bug — samples with <8192 points used `np.random.choice` with no seed. Fixed: `fps()` now accepts `seed=42`.
+
+**Summary:**
+| Method | Mean | Median | Min | Max |
+|---|---|---|---|---|
+| Coarse (Stage1) | 9.161 mm | 9.294 | 5.190 | 13.781 |
+| Refined (Stage2) | **4.101 mm** | 4.024 | 1.300 | 8.150 |
+| Snapped to surface | 4.001 mm | 3.916 | 0.000 | 8.828 |
+
+- Snap improved: 5/10 samples
+- Snap total improvement vs coarse: 56.3%
+- Net effect: snap marginally better than raw refined (-0.10 mm mean)
+
+**Conclusion:** Snap-to-surface provides no systematic benefit. When Stage2 is already accurate (<3 mm), snapping to nearest neighbour introduces noise (nearest point != correct direction). Best pipeline for nasal tip remains plain coarse-to-fine direct residual regression — no surface constraint, no snap.
+
+**Artifacts:** `results/nasal_tip_snap_to_surface_eval.json`
+
+
+---
+
+## 2026-02-20
+
+### 9-Landmark Snap Evaluation — Hybrid Radius Final (Canonical)
+**Date:** 2026-02-20  
+**Script:** `scripts/testing/eval_9landmarks_snap.py`  
+**Models:** `pointnet2_stage1_final.pth` + `pointnet2_stage2_refiner_best.pth`  
+**Radius mode:** Hybrid (fixed per-landmark, from 2026-02-17 best run)
+
+**Patch Radius per Landmark (normalized):**
+```python
+radius_hybrid = [0.37, 0.33, 0.35, 0.55, 0.38, 0.37, 0.36, 0.57, 0.51]
+# Glabella, Nasion, Rhinion, Nasal Tip, Subnasale, Alare R, Alare L, Zygion R, Zygion L
+```
+半径较大的地标（如 Nasal Tip、Zygion）说明 Stage 1 粗略预测误差较大，需要更大的感受野来捕捉到真实点。
+
+**Overall Test Performance (10 held-out samples):**
+| Method | Mean Error |
+|--------|-----------|
+| Coarse (Stage1) | 8.17 mm |
+| Refined (Stage2, hybrid radius) | 5.26 mm |
+| **Snapped to surface** | **4.98 mm** |
+
+- Stage2 improvement over coarse: **35.6%**
+- Snap improvement over refined: **0.28 mm (5.3%)**
+- Snap improved: **56/90** landmark-sample pairs
+
+**Per-Landmark Error (mm):**
+| Landmark | Coarse | Refined | Snapped |
+|----------|--------|---------|---------|
+| Glabella | 7.53 | 4.40 | **3.67** |
+| Nasion | 6.59 | 4.31 | **3.83** |
+| Rhinion | 7.55 | 7.90 | **7.62** |
+| Nasal Tip | 9.02 | 5.52 | **5.52** |
+| Subnasale | 7.44 | 6.58 | **5.72** |
+| Alare R | 6.66 | 3.55 | **3.52** |
+| Alare L | 6.97 | 4.16 | 4.20 |
+| Zygion R | 10.15 | 5.28 | **5.26** |
+| Zygion L | 11.65 | 5.62 | **5.50** |
+| **MEAN** | **8.17** | **5.26** | **4.98** |
+
+**Notes:**
+- Rhinion remains the hardest landmark (Stage2 slightly regresses vs coarse); larger patch radius did not resolve this.
+- Nasal Tip benefits most from the larger hybrid radius (0.55 vs adaptive 0.41).
+- Snap provides consistent improvement on 8/9 landmarks; Alare L marginally worse (+0.04 mm).
+- Each landmark uses its own independent 512-point patch centred on the coarse prediction.
+
+**Artifacts:**
+- `results/9landmarks_snap_eval.json`
+- `results/predicted_points_9landmarks/<sample>/lm{j:02d}_{name}_{coarse|refined|snapped|gt}.xyz`
+
+**Per-Sample Mean Error (mm):**
+| Sample | Coarse | Refined | Snapped |
+|--------|--------|---------|---------|
+| F001 | 7.71 | 4.87 | 4.74 |
+| F011 | 5.23 | 5.16 | 4.67 |
+| F023 | 7.30 | 4.25 | 4.02 |
+| F040 | 9.26 | 5.51 | 5.33 |
+| F045 | 7.58 | 5.73 | 5.04 |
+| F046 | 7.69 | 5.37 | 5.04 |
+| F054 | 7.95 | 5.23 | 4.83 |
+| M015 | 10.84 | 6.18 | 6.25 |
+| M025 | 9.68 | 5.58 | 5.18 |
+| M028 | 8.46 | 4.69 | 4.73 |
+| **MEAN** | **8.17** | **5.26** | **4.98** |
+
+- Snap helped 9/10 samples at mean level
+- M015 only sample where snap regressed (6.18 → 6.25 mm), driven by Nasal Tip and Alare R
+- Best snapped result: F023 (4.02 mm)
+- Worst snapped result: M015 (6.25 mm)

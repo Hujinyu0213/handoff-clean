@@ -1,0 +1,95 @@
+{
+  "models": {
+    "stage1": "C:\\Users\\mkale\\Desktop\\Pointnet_Pointnet2_pytorch-master\\PointFeatureProject\\models\\pointnet2_nasal_tip_stage1_final.pth",
+    "stage2": "C:\\Users\\mkale\\Desktop\\Pointnet_Pointnet2_pytorch-master\\PointFeatureProject\\models\\pointnet2_nasal_tip_stage2_refiner_best.pth"
+  },
+  "summary": {
+    "coarse_mean_mm": 9.1611,
+    "refined_mean_mm": 4.1012,
+    "snapped_mean_mm": 4.0009,
+    "samples_snap_improved": 5,
+    "total_samples": 10
+  },
+  "per_sample": [
+    {
+      "name": "M028_NE00WH_F3D_THIBAULT",
+      "coarse_mm": 11.1839,
+      "refined_mm": 8.15,
+      "snapped_mm": 8.8277,
+      "snap_delta_mm": 4.2318,
+      "snap_improved": false
+    },
+    {
+      "name": "F054_NE00WH_F3D_THIBAULT",
+      "coarse_mm": 12.531,
+      "refined_mm": 4.4874,
+      "snapped_mm": 4.6168,
+      "snap_delta_mm": 0.3144,
+      "snap_improved": false
+    },
+    {
+      "name": "M015_NE00WH_F3D_THIBAULT",
+      "coarse_mm": 13.7811,
+      "refined_mm": 7.1761,
+      "snapped_mm": 7.6675,
+      "snap_delta_mm": 3.4183,
+      "snap_improved": false
+    },
+    {
+      "name": "F046_NE00WH_F3D_THIBAULT",
+      "coarse_mm": 11.0346,
+      "refined_mm": 1.3002,
+      "snapped_mm": 0.0,
+      "snap_delta_mm": 1.3002,
+      "snap_improved": true
+    },
+    {
+      "name": "F045_NE00WH_F3D_THIBAULT",
+      "coarse_mm": 5.19,
+      "refined_mm": 4.193,
+      "snapped_mm": 3.8953,
+      "snap_delta_mm": 0.4581,
+      "snap_improved": true
+    },
+    {
+      "name": "F040_NE00WH_F3D_THIBAULT",
+      "coarse_mm": 10.4652,
+      "refined_mm": 1.7829,
+      "snapped_mm": 0.9802,
+      "snap_delta_mm": 1.1529,
+      "snap_improved": true
+    },
+    {
+      "name": "F023_NE00WH_F3D_THIBAULT",
+      "coarse_mm": 8.1227,
+      "refined_mm": 2.0958,
+      "snapped_mm": 2.792,
+      "snap_delta_mm": 0.9151,
+      "snap_improved": false
+    },
+    {
+      "name": "M025_NE00WH_F3D_THIBAULT",
+      "coarse_mm": 7.2374,
+      "refined_mm": 4.3953,
+      "snapped_mm": 4.305,
+      "snap_delta_mm": 2.5958,
+      "snap_improved": true
+    },
+    {
+      "name": "F011_NE00WH_F3D_THIBAULT",
+      "coarse_mm": 6.7503,
+      "refined_mm": 3.8546,
+      "snapped_mm": 3.9369,
+      "snap_delta_mm": 0.8168,
+      "snap_improved": false
+    },
+    {
+      "name": "F001_NE00WH_F3D_THIBAULT",
+      "coarse_mm": 5.3149,
+      "refined_mm": 3.5763,
+      "snapped_mm": 2.9873,
+      "snap_delta_mm": 0.697,
+      "snap_improved": true
+    }
+  ]
+}

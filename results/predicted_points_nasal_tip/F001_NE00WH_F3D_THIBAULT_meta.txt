@@ -1,0 +1,6 @@
+Sample:        F001_NE00WH_F3D_THIBAULT
+Stage1 coarse: 5.315 mm
+Stage2 refined:3.576 mm
+Snapped:       2.987 mm
+Snap delta:    0.697 mm
+Snap better:   True

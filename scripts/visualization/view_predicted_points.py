@@ -38,6 +38,7 @@ def main():
     parser = argparse.ArgumentParser(description="View predicted landmark points on pointcloud/mesh")
     parser.add_argument("--sample", required=True, help="Sample folder name, e.g. F001_NE00WH_F3D_THIBAULT")
     parser.add_argument("--project-root", default=".", help="Project root folder")
+    parser.add_argument("--pred-dir", default="", help="Directory containing .xyz files (default: results/predicted_points_stage2)")
     parser.add_argument("--mesh", default="", help="Optional mesh path (.stl/.ply/.obj)")
     parser.add_argument("--offscreen", action="store_true", help="Render without GUI window")
     parser.add_argument("--screenshot", default="", help="Output image path for offscreen or normal screenshot")
@@ -45,10 +46,12 @@ def main():
 
     root = Path(args.project_root).resolve()
 
+    pred_dir = Path(args.pred_dir).resolve() if args.pred_dir else root / "results" / "predicted_points_stage2"
+
     pc_file = root / "data" / "pointcloud" / args.sample / "pointcloud_full.npy"
-    pred_file = root / "results" / "predicted_points_stage2" / f"{args.sample}_predicted.xyz"
-    gt_file = root / "results" / "predicted_points_stage2" / f"{args.sample}_ground_truth.xyz"
-    snapped_file = root / "results" / "predicted_points_stage2" / f"{args.sample}_predicted_snapped.xyz"
+    pred_file    = pred_dir / f"{args.sample}_predicted.xyz"
+    gt_file      = pred_dir / f"{args.sample}_ground_truth.xyz"
+    snapped_file = pred_dir / f"{args.sample}_predicted_snapped.xyz"
 
     if not pc_file.exists():
         raise FileNotFoundError(f"Pointcloud not found: {pc_file}")

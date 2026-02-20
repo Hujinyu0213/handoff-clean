@@ -1,0 +1,445 @@
+{
+  "summary": {
+    "coarse_mean_mm": 8.1717,
+    "refined_mean_mm": 5.2573,
+    "snapped_mean_mm": 4.9837,
+    "per_landmark_coarse": {
+      "Glabella": 7.5289,
+      "Nasion": 6.5859,
+      "Rhinion": 7.5473,
+      "Nasal Tip": 9.0171,
+      "Subnasale": 7.4381,
+      "Alare R": 6.6561,
+      "Alare L": 6.9708,
+      "Zygion R": 10.1489,
+      "Zygion L": 11.6522
+    },
+    "per_landmark_refined": {
+      "Glabella": 4.3965,
+      "Nasion": 4.305,
+      "Rhinion": 7.901,
+      "Nasal Tip": 5.5177,
+      "Subnasale": 6.5805,
+      "Alare R": 3.5507,
+      "Alare L": 4.1602,
+      "Zygion R": 5.2829,
+      "Zygion L": 5.621
+    },
+    "per_landmark_snapped": {
+      "Glabella": 3.6737,
+      "Nasion": 3.833,
+      "Rhinion": 7.6152,
+      "Nasal Tip": 5.5237,
+      "Subnasale": 5.7216,
+      "Alare R": 3.523,
+      "Alare L": 4.1961,
+      "Zygion R": 5.2623,
+      "Zygion L": 5.5048
+    },
+    "snap_improved_pairs": 56,
+    "total_pairs": 90,
+    "radius_per_landmark": {
+      "Glabella": 0.37,
+      "Nasion": 0.33,
+      "Rhinion": 0.35,
+      "Nasal Tip": 0.55,
+      "Subnasale": 0.38,
+      "Alare R": 0.37,
+      "Alare L": 0.36,
+      "Zygion R": 0.57,
+      "Zygion L": 0.51
+    }
+  },
+  "per_sample": [
+    {
+      "name": "F001_NE00WH_F3D_THIBAULT",
+      "coarse_mm": {
+        "Glabella": 5.9589,
+        "Nasion": 3.5278,
+        "Rhinion": 5.9449,
+        "Nasal Tip": 6.03,
+        "Subnasale": 6.0477,
+        "Alare R": 4.6908,
+        "Alare L": 5.6391,
+        "Zygion R": 14.4373,
+        "Zygion L": 17.1276
+      },
+      "refined_mm": {
+        "Glabella": 4.2057,
+        "Nasion": 4.0403,
+        "Rhinion": 10.5912,
+        "Nasal Tip": 2.9789,
+        "Subnasale": 5.3927,
+        "Alare R": 2.8258,
+        "Alare L": 1.1644,
+        "Zygion R": 4.104,
+        "Zygion L": 8.5333
+      },
+      "snapped_mm": {
+        "Glabella": 3.8311,
+        "Nasion": 4.2604,
+        "Rhinion": 10.4467,
+        "Nasal Tip": 1.9189,
+        "Subnasale": 4.3589,
+        "Alare R": 3.271,
+        "Alare L": 2.0086,
+        "Zygion R": 3.9662,
+        "Zygion L": 8.6277
+      },
+      "mean_coarse_mm": 7.7116,
+      "mean_refined_mm": 4.8707,
+      "mean_snapped_mm": 4.7433
+    },
+    {
+      "name": "F011_NE00WH_F3D_THIBAULT",
+      "coarse_mm": {
+        "Glabella": 2.7925,
+        "Nasion": 3.8717,
+        "Rhinion": 4.1366,
+        "Nasal Tip": 1.5631,
+        "Subnasale": 2.6048,
+        "Alare R": 2.3417,
+        "Alare L": 4.6385,
+        "Zygion R": 12.9194,
+        "Zygion L": 12.1818
+      },
+      "refined_mm": {
+        "Glabella": 8.0569,
+        "Nasion": 4.8383,
+        "Rhinion": 5.1207,
+        "Nasal Tip": 4.6309,
+        "Subnasale": 8.4448,
+        "Alare R": 3.0569,
+        "Alare L": 3.6956,
+        "Zygion R": 5.6826,
+        "Zygion L": 2.9445
+      },
+      "snapped_mm": {
+        "Glabella": 7.645,
+        "Nasion": 3.7631,
+        "Rhinion": 3.7364,
+        "Nasal Tip": 4.5648,
+        "Subnasale": 6.2187,
+        "Alare R": 3.6025,
+        "Alare L": 3.214,
+        "Zygion R": 5.9679,
+        "Zygion L": 3.316
+      },
+      "mean_coarse_mm": 5.2278,
+      "mean_refined_mm": 5.1635,
+      "mean_snapped_mm": 4.6698
+    },
+    {
+      "name": "F023_NE00WH_F3D_THIBAULT",
+      "coarse_mm": {
+        "Glabella": 10.8693,
+        "Nasion": 7.5015,
+        "Rhinion": 7.6028,
+        "Nasal Tip": 8.8481,
+        "Subnasale": 4.5817,
+        "Alare R": 4.414,
+        "Alare L": 4.0131,
+        "Zygion R": 6.6387,
+        "Zygion L": 11.2591
+      },
+      "refined_mm": {
+        "Glabella": 6.6468,
+        "Nasion": 1.0726,
+        "Rhinion": 5.1658,
+        "Nasal Tip": 7.3056,
+        "Subnasale": 5.2817,
+        "Alare R": 1.5408,
+        "Alare L": 4.5169,
+        "Zygion R": 3.6317,
+        "Zygion L": 3.0526
+      },
+      "snapped_mm": {
+        "Glabella": 5.1337,
+        "Nasion": 1.1654,
+        "Rhinion": 5.4061,
+        "Nasal Tip": 7.5741,
+        "Subnasale": 5.2492,
+        "Alare R": 0.0,
+        "Alare L": 4.1644,
+        "Zygion R": 4.8376,
+        "Zygion L": 2.6762
+      },
+      "mean_coarse_mm": 7.3031,
+      "mean_refined_mm": 4.246,
+      "mean_snapped_mm": 4.023
+    },
+    {
+      "name": "F040_NE00WH_F3D_THIBAULT",
+      "coarse_mm": {
+        "Glabella": 8.1582,
+        "Nasion": 6.1163,
+        "Rhinion": 7.8463,
+        "Nasal Tip": 10.2084,
+        "Subnasale": 10.2812,
+        "Alare R": 9.5601,
+        "Alare L": 7.4019,
+        "Zygion R": 14.6523,
+        "Zygion L": 9.1563
+      },
+      "refined_mm": {
+        "Glabella": 1.2773,
+        "Nasion": 2.8379,
+        "Rhinion": 11.1311,
+        "Nasal Tip": 4.9251,
+        "Subnasale": 8.5238,
+        "Alare R": 5.6241,
+        "Alare L": 4.1547,
+        "Zygion R": 3.6912,
+        "Zygion L": 7.451
+      },
+      "snapped_mm": {
+        "Glabella": 0.0,
+        "Nasion": 3.2048,
+        "Rhinion": 11.7674,
+        "Nasal Tip": 4.8566,
+        "Subnasale": 7.7899,
+        "Alare R": 5.2806,
+        "Alare L": 2.9566,
+        "Zygion R": 4.2973,
+        "Zygion L": 7.7931
+      },
+      "mean_coarse_mm": 9.2646,
+      "mean_refined_mm": 5.5129,
+      "mean_snapped_mm": 5.3274
+    },
+    {
+      "name": "F045_NE00WH_F3D_THIBAULT",
+      "coarse_mm": {
+        "Glabella": 7.7431,
+        "Nasion": 1.7961,
+        "Rhinion": 2.8471,
+        "Nasal Tip": 6.9417,
+        "Subnasale": 8.9297,
+        "Alare R": 5.9525,
+        "Alare L": 9.1335,
+        "Zygion R": 11.6638,
+        "Zygion L": 13.2011
+      },
+      "refined_mm": {
+        "Glabella": 5.1255,
+        "Nasion": 4.5954,
+        "Rhinion": 3.7479,
+        "Nasal Tip": 4.3918,
+        "Subnasale": 9.0892,
+        "Alare R": 1.1975,
+        "Alare L": 7.9221,
+        "Zygion R": 10.1531,
+        "Zygion L": 5.3873
+      },
+      "snapped_mm": {
+        "Glabella": 4.7506,
+        "Nasion": 4.8979,
+        "Rhinion": 4.1722,
+        "Nasal Tip": 4.1884,
+        "Subnasale": 6.1039,
+        "Alare R": 0.0,
+        "Alare L": 7.4843,
+        "Zygion R": 9.8218,
+        "Zygion L": 3.979
+      },
+      "mean_coarse_mm": 7.5787,
+      "mean_refined_mm": 5.7344,
+      "mean_snapped_mm": 5.0442
+    },
+    {
+      "name": "F046_NE00WH_F3D_THIBAULT",
+      "coarse_mm": {
+        "Glabella": 3.0029,
+        "Nasion": 4.0506,
+        "Rhinion": 8.2615,
+        "Nasal Tip": 9.6667,
+        "Subnasale": 9.3113,
+        "Alare R": 8.0274,
+        "Alare L": 7.6635,
+        "Zygion R": 7.8459,
+        "Zygion L": 11.4208
+      },
+      "refined_mm": {
+        "Glabella": 4.1528,
+        "Nasion": 6.9366,
+        "Rhinion": 11.847,
+        "Nasal Tip": 3.4972,
+        "Subnasale": 10.7059,
+        "Alare R": 1.9631,
+        "Alare L": 3.9795,
+        "Zygion R": 2.5734,
+        "Zygion L": 2.6775
+      },
+      "snapped_mm": {
+        "Glabella": 3.8578,
+        "Nasion": 6.0034,
+        "Rhinion": 12.6857,
+        "Nasal Tip": 4.1022,
+        "Subnasale": 9.2594,
+        "Alare R": 0.1031,
+        "Alare L": 3.9695,
+        "Zygion R": 1.9025,
+        "Zygion L": 3.5018
+      },
+      "mean_coarse_mm": 7.6945,
+      "mean_refined_mm": 5.3703,
+      "mean_snapped_mm": 5.0428
+    },
+    {
+      "name": "F054_NE00WH_F3D_THIBAULT",
+      "coarse_mm": {
+        "Glabella": 3.459,
+        "Nasion": 4.6861,
+        "Rhinion": 7.3672,
+        "Nasal Tip": 10.917,
+        "Subnasale": 8.6339,
+        "Alare R": 9.2289,
+        "Alare L": 9.254,
+        "Zygion R": 7.2447,
+        "Zygion L": 10.7849
+      },
+      "refined_mm": {
+        "Glabella": 4.2597,
+        "Nasion": 3.6098,
+        "Rhinion": 9.7216,
+        "Nasal Tip": 6.6922,
+        "Subnasale": 7.1718,
+        "Alare R": 1.9815,
+        "Alare L": 5.6795,
+        "Zygion R": 1.9895,
+        "Zygion L": 5.9386
+      },
+      "snapped_mm": {
+        "Glabella": 2.7167,
+        "Nasion": 2.6385,
+        "Rhinion": 8.4436,
+        "Nasal Tip": 5.7303,
+        "Subnasale": 6.7599,
+        "Alare R": 3.4574,
+        "Alare L": 6.0206,
+        "Zygion R": 2.6647,
+        "Zygion L": 5.0025
+      },
+      "mean_coarse_mm": 7.9528,
+      "mean_refined_mm": 5.2271,
+      "mean_snapped_mm": 4.826
+    },
+    {
+      "name": "M015_NE00WH_F3D_THIBAULT",
+      "coarse_mm": {
+        "Glabella": 9.5381,
+        "Nasion": 14.7615,
+        "Rhinion": 13.5728,
+        "Nasal Tip": 15.1744,
+        "Subnasale": 11.2096,
+        "Alare R": 9.6365,
+        "Alare L": 9.0025,
+        "Zygion R": 6.7009,
+        "Zygion L": 7.9674
+      },
+      "refined_mm": {
+        "Glabella": 1.5515,
+        "Nasion": 8.682,
+        "Rhinion": 6.8373,
+        "Nasal Tip": 7.8274,
+        "Subnasale": 2.6249,
+        "Alare R": 5.4629,
+        "Alare L": 6.5214,
+        "Zygion R": 6.2387,
+        "Zygion L": 9.8347
+      },
+      "snapped_mm": {
+        "Glabella": 1.8917,
+        "Nasion": 8.5483,
+        "Rhinion": 6.4281,
+        "Nasal Tip": 9.4602,
+        "Subnasale": 1.8733,
+        "Alare R": 7.0294,
+        "Alare L": 6.2394,
+        "Zygion R": 5.326,
+        "Zygion L": 9.4933
+      },
+      "mean_coarse_mm": 10.8404,
+      "mean_refined_mm": 6.1757,
+      "mean_snapped_mm": 6.2544
+    },
+    {
+      "name": "M025_NE00WH_F3D_THIBAULT",
+      "coarse_mm": {
+        "Glabella": 14.4977,
+        "Nasion": 11.3702,
+        "Rhinion": 9.0285,
+        "Nasal Tip": 9.4122,
+        "Subnasale": 3.5622,
+        "Alare R": 5.2841,
+        "Alare L": 4.1945,
+        "Zygion R": 13.8848,
+        "Zygion L": 15.912
+      },
+      "refined_mm": {
+        "Glabella": 5.2115,
+        "Nasion": 4.4858,
+        "Rhinion": 7.2197,
+        "Nasal Tip": 7.1148,
+        "Subnasale": 5.3972,
+        "Alare R": 7.1327,
+        "Alare L": 1.4177,
+        "Zygion R": 4.905,
+        "Zygion L": 7.3614
+      },
+      "snapped_mm": {
+        "Glabella": 4.1867,
+        "Nasion": 3.8479,
+        "Rhinion": 4.7642,
+        "Nasal Tip": 7.6742,
+        "Subnasale": 5.9881,
+        "Alare R": 6.6748,
+        "Alare L": 1.4894,
+        "Zygion R": 4.1915,
+        "Zygion L": 7.7699
+      },
+      "mean_coarse_mm": 9.6829,
+      "mean_refined_mm": 5.5829,
+      "mean_snapped_mm": 5.1763
+    },
+    {
+      "name": "M028_NE00WH_F3D_THIBAULT",
+      "coarse_mm": {
+        "Glabella": 9.2689,
+        "Nasion": 8.1766,
+        "Rhinion": 8.8654,
+        "Nasal Tip": 11.4092,
+        "Subnasale": 9.2188,
+        "Alare R": 7.4254,
+        "Alare L": 8.7674,
+        "Zygion R": 5.5016,
+        "Zygion L": 7.5113
+      },
+      "refined_mm": {
+        "Glabella": 3.4769,
+        "Nasion": 1.9514,
+        "Rhinion": 7.6277,
+        "Nasal Tip": 5.8126,
+        "Subnasale": 3.1734,
+        "Alare R": 4.7215,
+        "Alare L": 2.5503,
+        "Zygion R": 9.8591,
+        "Zygion L": 3.0288
+      },
+      "snapped_mm": {
+        "Glabella": 2.7234,
+        "Nasion": 0.0,
+        "Rhinion": 8.3018,
+        "Nasal Tip": 5.1673,
+        "Subnasale": 3.6146,
+        "Alare R": 5.8108,
+        "Alare L": 4.4142,
+        "Zygion R": 9.6476,
+        "Zygion L": 2.8882
+      },
+      "mean_coarse_mm": 8.4605,
+      "mean_refined_mm": 4.6891,
+      "mean_snapped_mm": 4.7298
+    }
+  ]
+}
