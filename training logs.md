@@ -2053,3 +2053,138 @@ radius_hybrid = [0.37, 0.33, 0.35, 0.55, 0.38, 0.37, 0.36, 0.57, 0.51]
 - M015 only sample where snap regressed (6.18 → 6.25 mm), driven by Nasal Tip and Alare R
 - Best snapped result: F023 (4.02 mm)
 - Worst snapped result: M015 (6.25 mm)
+---
+
+## 2026-02-21
+
+### Activity: Single-Landmark Training with K-Fold CV Grid Search Radius
+
+**Objective:** Train each of the 9 landmarks independently and find the optimal Stage 2 patch radius from scratch (without relying on historical hybrid constants) using K-fold cross-validation grid search.
+
+**Scripts:**
+- `scripts/training/train_single_landmark.py` — core training (supports `--radius-mode hybrid | adaptive | grid_search_cv`)
+- `scripts/training/train_all_landmarks_sequential.ps1` — auto-runs all 9 landmarks in sequence
+
+---
+
+#### Method
+
+##### Two-Stage Coarse-to-Fine Pipeline
+
+```
+Full-face point cloud (8192 pts)
+        │
+        ▼
+[Stage 1 — Coarse Localisation]
+PointNet++ global regression → coarse landmark coordinate
+        │
+        ▼  extract local patch centred on coarse (radius, 512 pts)
+        │
+[Stage 2 — Refinement]
+PointNet++ local regression → residual offset → refined = coarse + residual
+        │
+        ▼
+[Snap to Surface]
+Nearest-neighbour lookup in raw point cloud → snapped
+```
+
+##### Stage 1 — 5-Fold CV Training
+
+- 90 training samples split into 5 folds
+- Each fold: train on 4 folds, validate on 1 fold independently
+- Best-performing fold model chosen as final Stage 1 model
+- Ensures all 90 samples contribute to validation; avoids single-split variance
+
+##### Stage 2 — K-Fold CV Grid Search for Optimal Radius
+
+Previous approach ("hybrid radius") used manually tuned constants per landmark.
+This run searches for the best radius entirely from data.
+
+**Candidate radii (normalised units):** `[0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50, 0.55, 0.60, 0.65, 0.70]`
+
+```
+For each candidate radius r:
+    Run 5-fold CV on training set:
+        Each fold: quick Stage 2 training (60 epochs) → val refined_mm
+    Compute mean CV error across 5 folds
+
+Select r with lowest mean CV error
+Retrain Stage 2 on all training data with best r (full 140 epochs)
+```
+
+**Why K-fold instead of a single validation split?**
+- Only 90 training samples; single-split validation (~10 samples) has high variance
+- Previous grid search showed 27% gap between val (4.22 mm) and test (5.38 mm) errors
+- K-fold uses all 90 samples for radius selection → much more reliable ranking
+
+**Why 60 epochs during search?**
+- CV search only needs relative ranking between candidates, not full convergence
+- 60 epochs is ~3× faster; sufficient to distinguish good vs bad radii
+- Full 140 epochs used only for the final retrain with the best radius
+
+##### Snap to Surface
+
+Refined prediction is a floating 3D point. Nearest-neighbour search in the original point cloud maps it onto the true face surface. Helps when Stage 2 overshoots slightly off-surface.
+
+Error metric: $\text{error\_mm} = \|\hat{y} - y\|_2 \times \text{scale}$, where scale denormalises back to millimetres per sample.
+
+---
+
+#### Results
+
+**Configuration:**
+- Mode: `grid_search_cv`
+- Stage 1: 5-fold CV, 200 epochs, batch 16
+- Stage 2 search: 60 epochs per fold per candidate
+- Stage 2 final: 140 epochs, batch 32
+- Test set: 10 held-out samples
+
+**Per-Landmark Results:**
+
+| Landmark | Best Radius (CV) | CV Mean Error | Coarse (mm) | Refined (mm) | Snapped (mm) |
+|----------|-----------------|---------------|-------------|--------------|--------------|
+| glabella | 0.50 | 6.305 | 7.476 | 6.314 | **5.164** |
+| nasion | 0.35 | 4.382 | 7.236 | 2.553 | **2.558** |
+| rhinion | 0.25 | 4.462 | 6.310 | 4.914 | **4.622** |
+| nasal_tip | 0.50 | 4.119 | 7.698 | 2.787 | **2.750** |
+| subnasale | 0.20 | 5.680 | 6.842 | 4.120 | **3.235** |
+| alare_r | 0.45 | 6.477 | 8.756 | 6.086 | **4.822** |
+| alare_l | 0.45 | 5.658 | 7.124 | 4.100 | **4.392** |
+| zygion_r | 0.25 | 9.600 | 7.575 | 7.852 | **6.418** |
+| zygion_l | 0.60 | 8.281 | 8.322 | 8.899 | **7.482** |
+| **MEAN** | — | **6.107** | **7.704** | **5.292** | **4.605** |
+
+**Overall mean snapped error: 4.605 mm** (vs 4.98 mm with hybrid radius — improvement of **+7.5%**)
+
+---
+
+#### Per-Landmark Analysis
+
+**Best performing — nasion & nasal_tip:**
+- nasion: 2.558 mm, nasal_tip: 2.750 mm; both under 3 mm
+- Small radii selected (0.35, 0.50); refined prediction already nearly on-surface so snap adds <0.05 mm
+
+**Largest improvement from coarse to snapped — subnasale:**
+- 6.842 mm → 3.235 mm (−53%); smallest radius (0.20) selected, indicating dense local geometry is sufficient
+
+**Symmetric behaviour — alare_r / alare_l:**
+- Both selected radius 0.45; error difference only 0.43 mm
+- alare_r coarse error (8.756 mm) notably higher than alare_l (7.124 mm), suggesting Stage 1 struggles on the right side
+
+**Problematic landmarks — zygion_r / zygion_l:**
+- Highest errors: 6.418 mm and 7.482 mm respectively
+- Highest CV variance (zygion_r CV = 9.6 mm); training unstable
+- zygion_l refined (8.899 mm) worse than coarse (8.322 mm) — Stage 2 overfitting
+- Root cause: zygions lie at face periphery with asymmetric occlusion and sparse point coverage
+
+**Comparison with previous hybrid radius (2026-02-20):**
+| Landmark | Hybrid radius | Hybrid snapped | CV radius | CV snapped | Delta |
+|----------|-------------|----------------|-----------|------------|-------|
+| nasal_tip | 0.55 | 4.001 mm | 0.50 | 2.750 mm | **−1.251 mm** |
+| 9-lm mean | various | 4.98 mm | various | 4.605 mm | **−0.375 mm** |
+
+**Artifacts:**
+- `results/{landmark}_grid_search_cv_eval.json` × 9
+- `results/training_logs/{landmark}_grid_search_cv.log` × 9
+- `models/pointnet2_{landmark}_stage1_*.pth` × 9
+- `models/pointnet2_{landmark}_stage2_best.pth` × 9
