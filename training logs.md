@@ -2188,3 +2188,148 @@ Error metric: $\text{error\_mm} = \|\hat{y} - y\|_2 \times \text{scale}$, where 
 - `results/training_logs/{landmark}_grid_search_cv.log` × 9
 - `models/pointnet2_{landmark}_stage1_*.pth` × 9
 - `models/pointnet2_{landmark}_stage2_best.pth` × 9
+
+---
+
+## 2026-02-22
+
+### Experiment: Heatmap + Soft-Argmax Stage-2 (nasal_tip)
+
+**Objective:** Replace direct residual regression in Stage-2 with a per-point heatmap scoring approach and soft-argmax prediction, tested on nasal_tip as proof-of-concept.
+
+---
+
+#### Method: PointNet2HeatmapS2
+
+**Core idea:** Instead of predicting a single offset vector `(dx, dy, dz)`, the model assigns a probability score to every point in the local patch, then takes the weighted centroid (soft-argmax) as the final prediction.
+
+**Pipeline (unchanged Stage-1, new Stage-2):**
+```
+Full face cloud (8192 pts)
+        │
+        ▼
+Stage-1 (unchanged) — PointNet++ direct regression → coarse coord (~8mm error)
+        │
+        ▼  crop sphere of radius 0.50 around coarse prediction
+Local patch (512 pts)
+        │
+        ▼
+Stage-2 (NEW: PointNet2HeatmapS2)
+per-point scoring → softmax → weighted centroid = final prediction
+```
+
+**Model architecture:**
+```
+Input: (B, 3, 512)
+       │
+       ▼
+SA1 (npoint=512, radii=[0.05,0.1,0.2]) — preserves all 512 points
+┌─ branch 1: MLP [0→32→32→64]
+├─ branch 2: MLP [0→64→64→128]
+└─ branch 3: MLP [0→64→96→128]
+concat → local_feats: (B, 320, 512)
+also outputs: l1_xyz (B, 512, 3)
+       │
+       ├── Global branch ─────────────────────────────────
+       │   SA2 (npoint=128) → (B, 640, 128)
+       │   Conv1d: 640→256→128
+       │   Global max-pool → global_ctx: (B, 128)
+       │   Broadcast to all 512 pts → (B, 128, 512)
+       │
+       └── Concat [local_feats ‖ global_ctx] → (B, 448, 512)
+                  │
+                  ▼
+            Per-point scoring MLP: 448→128→64→1
+                  │
+                  ▼
+            raw_scores: (B, 512)
+```
+
+**Soft-argmax prediction:**
+
+$$\hat{p} = \sum_{i=1}^{512} w_i \cdot p_i, \qquad w_i = \frac{e^{s_i}}{\sum_j e^{s_j}}$$
+
+The prediction is a convex combination of the actual 3D patch point positions — always physically plausible, sub-point-resolution accurate, and fully differentiable.
+
+**Loss function:**
+
+$$\mathcal{L} = \text{SmoothL1}(\hat{p},\ p_{\text{gt}}) + 0.5 \times \text{KL}(p^{\text{target}} \,\|\, \hat{w})$$
+
+Target Gaussian heatmap centred on GT point with σ = 0.04 (normalised units ≈ 2 mm):
+
+$$p_i^{\text{target}} = \frac{\exp\!\left(-\dfrac{\|p_i - p_{\text{gt}}\|^2}{2\sigma^2}\right)}{\sum_j \exp\!\left(-\dfrac{\|p_j - p_{\text{gt}}\|^2}{2\sigma^2}\right)}$$
+
+The KL term forces the score distribution to form a sharp peak near the GT point, providing richer gradient signal beyond coordinate loss alone.
+
+---
+
+#### Training Configuration
+
+| Parameter | Value |
+|---|---|
+| Stage-1 | Loaded from `pointnet2_nasal_tip_stage1_final.pth` (no retraining) |
+| Patch radius | 0.50 (from previous CV grid search) |
+| Patch points | 512 |
+| Heatmap σ | 0.04 normalised ≈ 2 mm |
+| KL weight λ | 0.5 |
+| Optimizer | Adam, lr = 0.001 |
+| LR schedule | StepLR, ×0.6 every 70 epochs |
+| Max epochs searched | 200 per fold |
+| K-fold CV | 5-fold (to determine optimal stopping epoch) |
+| Final training epochs | **120** (median of per-fold best epochs) |
+| Mixed-center jitter | 50% GT center / 50% coarse center; jitter σ = p80 of Stage-1 errors |
+
+**Per-fold CV results:**
+| Fold | Best epoch | Best val error |
+|------|-----------|---------------|
+| 1 | 80 | 1.576 mm |
+| 2 | 120 | 1.532 mm |
+| 3 | 160 | 1.759 mm |
+| 4 | 60 | 1.381 mm |
+| 5 | 200 | 1.828 mm |
+| **Median** | **120** | — |
+
+---
+
+#### Test Results (10 test samples)
+
+| Sample | Stage-1 coarse | Soft-Argmax (final) | Snap-Nearest |
+|--------|---------------|---------------------|-------------|
+| 0 | 3.41 mm | **0.32 mm** | 1.57 mm |
+| 1 | 10.39 mm | 3.27 mm | 3.69 mm |
+| 2 | 12.90 mm | **0.60 mm** | 1.32 mm |
+| 3 | 8.08 mm | **0.69 mm** | 1.97 mm |
+| 4 | 4.48 mm | 1.17 mm | 1.79 mm |
+| 5 | 8.27 mm | 3.64 mm | 4.25 mm |
+| 6 | 6.36 mm | 1.67 mm | 3.22 mm |
+| 7 | 7.96 mm | 2.64 mm | 2.87 mm |
+| 8 | 5.78 mm | 2.02 mm | 3.06 mm |
+| 9 | 5.83 mm | **0.83 mm** | 1.20 mm |
+| **MEAN** | **7.35 mm** | **1.686 mm** | **2.494 mm** |
+
+- **Snap-Nearest**: post-hoc snap of soft-argmax prediction to nearest patch point (for fair comparison with baseline snapped metric)
+- Soft-argmax (1.686 mm) outperforms snap-nearest (2.494 mm) — snap is unnecessary and harmful
+
+---
+
+#### Comparison with Baseline
+
+| Method | Refined / Soft-Argmax | Snap-Nearest / Snapped |
+|---|---|---|
+| Baseline (direct regression + CV grid search) | 2.787 mm | 2.750 mm |
+| **Heatmap Soft-Argmax (this experiment)** | **1.686 mm** | **2.494 mm** |
+| **Delta** | **−1.101 mm (−39.5%)** | −0.256 mm (−9.3%) |
+
+**Key observations:**
+- Soft-argmax achieves **−39.5% improvement** over direct regression refined prediction
+- Sample 2: Stage-1 coarse error = 12.90 mm, Stage-2 still recovers to 0.60 mm — demonstrates strong robustness to large coarse errors
+- Best sample error = 0.32 mm — near point cloud resolution limit
+- The soft-argmax prediction is intrinsically more accurate than snap-to-surface, unlike the baseline where refined ≈ snapped (2.787 ≈ 2.750)
+
+---
+
+#### Artifacts
+- `scripts/training/train_heatmap_nasal_tip.py` — new training script (supports `--eval-only`)
+- `models/pointnet2_nasal_tip_heatmap_stage2_best.pth` — saved Stage-2 heatmap model
+- `results/nasal_tip_heatmap_eval.json` — full evaluation results
+- `results/training_logs/nasal_tip_heatmap.log` — training log
