@@ -2333,3 +2333,67 @@ The KL term forces the score distribution to form a sharp peak near the GT point
 - `models/pointnet2_nasal_tip_heatmap_stage2_best.pth` — saved Stage-2 heatmap model
 - `results/nasal_tip_heatmap_eval.json` — full evaluation results
 - `results/training_logs/nasal_tip_heatmap.log` — training log
+---
+
+## 2026-02-23
+
+### Activity: Heatmap Soft-Argmax Stage-2 — All 9 Landmarks
+
+#### Objective
+Generalize the Heatmap Soft-Argmax method (validated on nasal_tip) to all 9 landmarks in a single sequential training run.
+
+#### New Files Created
+- `scripts/training/train_heatmap_single_landmark.py` — generalized heatmap script accepting `--landmark` CLI arg; auto-reads CV best radius from `results/{lm}_grid_search_cv_eval.json`
+- `scripts/training/train_all_landmarks_heatmap_sequential.ps1` — PS1 sequential driver with live terminal output, per-landmark log files, and summary table
+
+#### Training Configuration
+- sigma=0.04, lambda_KL=0.5, K=5 folds, epochs up to 200, median epoch for full retrain
+- LR=0.001, StepLR x0.6/70ep, batch=32, dropout=0.3
+- SA1 radii=[0.05,0.1,0.2], SA2 radii=[0.1,0.2,0.4], patch=512 pts
+- Radius per landmark: auto-loaded from prior CV grid search results
+- Total training time: 194.6 minutes on single GPU
+
+#### Full Results — Soft-Argmax
+
+| Landmark | Stage-1 coarse (mm) | Heatmap soft-argmax (mm) | Baseline (mm) | Delta |
+|---|---|---|---|---|
+| glabella   | 7.79 | **3.407** | 6.314 | -2.907 (-46%) |
+| nasion     | 8.92 | **1.808** | 2.553 | -0.745 (-29%) |
+| rhinion    | 5.92 | 5.294     | 4.914 | +0.379 (+8%)  |
+| nasal_tip  | 7.50 | **1.773** | 2.787 | -1.014 (-36%) |
+| subnasale  | 7.54 | **3.273** | 4.120 | -0.847 (-21%) |
+| alare_r    | 7.60 | **2.643** | 6.086 | -3.443 (-57%) |
+| alare_l    | 6.63 | **1.709** | 4.100 | -2.391 (-58%) |
+| zygion_r   | 8.29 | **5.272** | 7.852 | -2.580 (-33%) |
+| zygion_l   | 9.11 | **5.354** | 8.899 | -3.544 (-40%) |
+| **Mean**   | **7.92** | **3.393** | **4.605** | **-1.212 (-26.3%)** |
+
+#### Full Results — Snap-Nearest
+
+| Landmark | Snap-nearest (mm) | Baseline snapped (mm) | Delta |
+|---|---|---|---|
+| glabella  | 3.527 | 5.906 | -2.379 |
+| nasion    | 2.287 | 2.394 | -0.107 |
+| rhinion   | 5.308 | 4.622 | +0.686 |
+| nasal_tip | 1.963 | 2.750 | -0.787 |
+| subnasale | 3.462 | 3.235 | +0.227 |
+| alare_r   | 2.977 | 4.822 | -1.845 |
+| alare_l   | 2.232 | 4.392 | -2.160 |
+| zygion_r  | 4.904 | 6.418 | -1.514 |
+| zygion_l  | 5.198 | 7.482 | -2.284 |
+| **Mean**  | **3.540** | **4.669** | **-1.129 (-24.2%)** |
+
+#### Key Observations
+- 8/9 landmarks improved in soft-argmax; only rhinion slightly worse (+0.38mm)
+- alare_l/alare_r show biggest gains (-57/-58%) - heatmap handles bilateral symmetric landmarks well
+- zygion_r/zygion_l remain hardest (~5mm) due to ambiguous cheek geometry and high Stage-1 coarse error (8-9mm)
+- Mean soft-argmax improved 4.605mm to 3.393mm (-26.3%) over CV baseline
+- Mean snap-nearest improved 4.669mm to 3.540mm (-24.2%)
+
+#### Artifacts
+- `scripts/training/train_heatmap_single_landmark.py`
+- `scripts/training/train_all_landmarks_heatmap_sequential.ps1`
+- `models/pointnet2_*_heatmap_stage2_best.pth` (9 models)
+- `results/*_heatmap_eval.json` (9 eval JSONs)
+- `results/all_landmarks_heatmap_summary.json`
+- `results/training_logs_heatmap/*.log` (9 training logs)
