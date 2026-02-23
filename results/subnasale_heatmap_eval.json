@@ -1,0 +1,16 @@
+{
+  "coarse_mean_mm": 7.5391,
+  "refined_mean_mm": 3.2732,
+  "snapped_nearest_mean_mm": 3.4618,
+  "baseline_refined_mm": 4.1197,
+  "baseline_snapped_mm": 3.2351,
+  "delta_refined_mm": -0.8465,
+  "delta_snapped_mm": 0.2267,
+  "landmark": "subnasale",
+  "n_test": 10,
+  "radius": 0.2,
+  "sigma": 0.04,
+  "lambda_h": 0.5,
+  "best_epoch": 160,
+  "method": "heatmap_softargmax"
+}

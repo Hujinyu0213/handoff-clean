@@ -1,0 +1,78 @@
+﻿{
+    "total_minutes":  194.59,
+    "landmarks":  [
+                      {
+                          "Landmark":  "glabella",
+                          "Status":  "OK",
+                          "Min":  22.7,
+                          "SoftArgmax":  "3.407",
+                          "SnapNearest":  "3.527",
+                          "Delta":  "(improved 2.907mm)"
+                      },
+                      {
+                          "Landmark":  "nasion",
+                          "Status":  "OK",
+                          "Min":  22.8,
+                          "SoftArgmax":  "1.808",
+                          "SnapNearest":  "2.287",
+                          "Delta":  "(improved 0.745mm)"
+                      },
+                      {
+                          "Landmark":  "rhinion",
+                          "Status":  "OK",
+                          "Min":  21.1,
+                          "SoftArgmax":  "5.294",
+                          "SnapNearest":  "5.308",
+                          "Delta":  "(worse +0.379mm)"
+                      },
+                      {
+                          "Landmark":  "nasal_tip",
+                          "Status":  "OK",
+                          "Min":  20,
+                          "SoftArgmax":  "1.773",
+                          "SnapNearest":  "1.963",
+                          "Delta":  "(improved 1.014mm)"
+                      },
+                      {
+                          "Landmark":  "subnasale",
+                          "Status":  "OK",
+                          "Min":  22.1,
+                          "SoftArgmax":  "3.273",
+                          "SnapNearest":  "3.462",
+                          "Delta":  "(improved 0.847mm)"
+                      },
+                      {
+                          "Landmark":  "alare_r",
+                          "Status":  "OK",
+                          "Min":  22.3,
+                          "SoftArgmax":  "2.643",
+                          "SnapNearest":  "2.977",
+                          "Delta":  "(improved 3.443mm)"
+                      },
+                      {
+                          "Landmark":  "alare_l",
+                          "Status":  "OK",
+                          "Min":  20.8,
+                          "SoftArgmax":  "1.709",
+                          "SnapNearest":  "2.232",
+                          "Delta":  "(improved 2.391mm)"
+                      },
+                      {
+                          "Landmark":  "zygion_r",
+                          "Status":  "OK",
+                          "Min":  22.5,
+                          "SoftArgmax":  "5.272",
+                          "SnapNearest":  "4.904",
+                          "Delta":  "(improved 2.580mm)"
+                      },
+                      {
+                          "Landmark":  "zygion_l",
+                          "Status":  "OK",
+                          "Min":  20.4,
+                          "SoftArgmax":  "5.354",
+                          "SnapNearest":  "5.198",
+                          "Delta":  "(improved 3.544mm)"
+                      }
+                  ],
+    "run_date":  "2026-02-23 01:35:43"
+}

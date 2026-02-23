@@ -1,0 +1,16 @@
+{
+  "coarse_mean_mm": 9.112,
+  "refined_mean_mm": 5.3542,
+  "snapped_nearest_mean_mm": 5.198,
+  "baseline_refined_mm": 8.8986,
+  "baseline_snapped_mm": 7.4822,
+  "delta_refined_mm": -3.5444,
+  "delta_snapped_mm": -2.2842,
+  "landmark": "zygion_l",
+  "n_test": 10,
+  "radius": 0.6,
+  "sigma": 0.04,
+  "lambda_h": 0.5,
+  "best_epoch": 100,
+  "method": "heatmap_softargmax"
+}

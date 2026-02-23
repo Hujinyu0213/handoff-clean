@@ -1,0 +1,16 @@
+{
+  "coarse_mean_mm": 7.6181,
+  "refined_mean_mm": 3.4068,
+  "snapped_nearest_mean_mm": 3.5268,
+  "baseline_refined_mm": 6.3137,
+  "baseline_snapped_mm": 5.1639,
+  "delta_refined_mm": -2.9069,
+  "delta_snapped_mm": -1.6371,
+  "landmark": "glabella",
+  "n_test": 10,
+  "radius": 0.5,
+  "sigma": 0.04,
+  "lambda_h": 0.5,
+  "best_epoch": 200,
+  "method": "heatmap_softargmax"
+}

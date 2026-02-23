@@ -1,16 +1,16 @@
 {
-  "coarse_mean_mm": 7.3454,
-  "refined_mean_mm": 1.6862,
-  "snapped_nearest_mean_mm": 2.4937,
+  "coarse_mean_mm": 7.4955,
+  "refined_mean_mm": 1.7725,
+  "snapped_nearest_mean_mm": 1.9625,
   "baseline_refined_mm": 2.7866,
   "baseline_snapped_mm": 2.7504,
-  "delta_refined_mm": -1.1004,
-  "delta_snapped_mm": -0.2567,
+  "delta_refined_mm": -1.0141,
+  "delta_snapped_mm": -0.7879,
   "landmark": "nasal_tip",
   "n_test": 10,
   "radius": 0.5,
   "sigma": 0.04,
   "lambda_h": 0.5,
-  "best_epoch": null,
+  "best_epoch": 80,
   "method": "heatmap_softargmax"
 }
