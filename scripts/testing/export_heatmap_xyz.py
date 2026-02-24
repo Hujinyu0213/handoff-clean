@@ -6,7 +6,7 @@ samples, and writes XYZ files to:
     results/predicted_points_nasal_tip_heatmap/<sample>/
         {sample}_coarse.xyz
         {sample}_predicted.xyz          ← soft-argmax refined
-        {sample}_predicted_snapped.xyz  ← snap-nearest to patch
+        {sample}_predicted_snapped.xyz  ← snap-nearest to raw full point cloud
         {sample}_ground_truth.xyz
 
 Files match the naming convention expected by view_vtk_nasal_tip.py.
@@ -15,7 +15,7 @@ Usage:
     python scripts/testing/export_heatmap_xyz.py
     python scripts/testing/export_heatmap_xyz.py --samples F001_NE00WH_F3D_THIBAULT
 """
-import argparse, json, os, sys
+import argparse, json, os, sys, zlib
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -67,6 +67,10 @@ def fps(pts, n, seed=None):
     rng = np.random.RandomState(seed if seed is not None else 0)
     idx = rng.choice(pts.shape[0], n, replace=pts.shape[0] < n)
     return pts[idx]
+
+
+def stable_seed(name: str, base_seed: int = RANDOM_SEED) -> int:
+    return (zlib.adler32(name.encode("utf-8")) + int(base_seed)) & 0xFFFFFFFF
 
 
 def save_xyz(path, point, label="point"):
@@ -140,7 +144,7 @@ def main():
         scale    = float(np.std(pc_c)); scale = scale if scale > 1e-6 else 1.0
         pc_c    /= scale
         gt_c     = (gt_raw - centroid) / scale
-        pc_fps   = fps(pc_c, MAX_POINTS, seed=abs(hash(name)) % 10000)
+        pc_fps   = fps(pc_c, MAX_POINTS, seed=stable_seed(name, RANDOM_SEED))
 
         # Stage-1 coarse prediction (normalised)
         coarse_c = predict_s1(model_s1, pc_fps.T)
@@ -153,10 +157,9 @@ def main():
         pred_res  = pred_r.cpu().numpy().reshape(3)
         refined_c = coarse_c + pred_res
 
-        # Snap-nearest: closest patch point to soft-argmax prediction
-        patch_global_c = coarse_c + patch_np.T    # (512, 3) normalised
-        snap_idx       = np.argmin(np.linalg.norm(patch_global_c - refined_c, axis=1))
-        snapped_c      = patch_global_c[snap_idx]
+        # Snap-nearest: closest point in raw full cloud (normalised space)
+        snap_idx       = np.argmin(np.linalg.norm(pc_c - refined_c, axis=1))
+        snapped_c      = pc_c[snap_idx]
 
         # De-normalise back to mm
         coarse_mm  = coarse_c  * scale + centroid

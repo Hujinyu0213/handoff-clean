@@ -2397,3 +2397,58 @@ Generalize the Heatmap Soft-Argmax method (validated on nasal_tip) to all 9 land
 - `results/*_heatmap_eval.json` (9 eval JSONs)
 - `results/all_landmarks_heatmap_summary.json`
 - `results/training_logs_heatmap/*.log` (9 training logs)
+
+---
+
+## 2026-02-23
+
+### Activity: Snap 候选从 Full-FPS 切换为 Raw Full Pointcloud（口径补充）
+
+**说明：**
+- 本节为“评估口径补充记录”，仅新增结果，不修改上述任何历史数据。
+- 网络输入仍为 FPS(8192)；仅后处理 `snap-nearest` 的候选点集从 `pc_fps` 改为原始全点云（归一化坐标 `pc_full`）。
+- 评估方式：9 地标逐个 `--eval-only --seed 42`。
+
+**Snap-nearest（Raw Full Pointcloud）结果（mm）：**
+
+| Landmark | Snap-nearest (raw full cloud) |
+|---|---:|
+| glabella | 3.950 |
+| nasion | 2.847 |
+| rhinion | 5.382 |
+| nasal_tip | 1.615 |
+| subnasale | 5.012 |
+| alare_r | 3.344 |
+| alare_l | 3.059 |
+| zygion_r | 5.187 |
+| zygion_l | 6.199 |
+| **Mean** | **4.066** |
+
+**与切换前口径对比：**
+- 旧口径（snap 到 full FPS 候选集）均值：`4.129 mm`
+- 新口径（snap 到 raw full pointcloud）均值：`4.066 mm`
+- 绝对提升：`0.063 mm`
+- 相对提升：`1.53%`
+
+**结论：**
+- 在保持训练与网络输入不变的前提下，仅替换 snap 候选点集即可获得小幅稳定增益。
+
+**Fixed Seed（seed=42）Soft-Argmax 结果补充（mm）：**
+
+| Landmark | Soft-argmax (seed=42) |
+|---|---:|
+| glabella | 3.931 |
+| nasion | 2.996 |
+| rhinion | 5.106 |
+| nasal_tip | 1.631 |
+| subnasale | 4.996 |
+| alare_r | 3.447 |
+| alare_l | 2.584 |
+| zygion_r | 5.218 |
+| zygion_l | 6.024 |
+| **Mean** | **3.993** |
+
+**Fixed Seed（seed=42）同口径对照：**
+- Soft-argmax mean：`3.993 mm`
+- Snap-nearest（raw full pointcloud）mean：`4.066 mm`
+- Soft-argmax 相对 Snap-nearest 优势：`0.073 mm`（约 `1.80%`）

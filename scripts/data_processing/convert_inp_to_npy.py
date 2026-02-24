@@ -18,47 +18,75 @@ sys.path.insert(0, project_root)
 
 def parse_inp_file(inp_path):
     """
-    解析 .inp 文件，提取节点坐标
-    
-    Args:
-        inp_path: .inp 文件路径
-        
-    Returns:
-        points: numpy array of shape (N, 3) containing XYZ coordinates
+    解析 .inp 文件，仅提取节点坐标（向后兼容接口）
     """
-    points = []
-    
-    with open(inp_path, 'r') as f:
-        in_node_section = False
-        
+    points, _ = parse_inp_file_with_mesh(inp_path)
+    return points
+
+
+def parse_inp_file_with_mesh(inp_path):
+    """
+    解析 .inp 文件，同时提取节点坐标和三角面连接信息。
+
+    Returns:
+        points    : (N, 3) float32  — XYZ 坐标
+        triangles : (T, 3) int32   — 0-indexed 三角面顶点索引
+                    若文件无 *ELEMENT 段，返回空数组 shape=(0,3)
+    """
+    node_id_list = []   # 用于保留 node_id → array_index 映射
+    points       = []   # (x, y, z) 按读入顺序
+    raw_faces    = []   # (n1_id, n2_id, n3_id) 原始1-indexed
+
+    in_node = in_elem = False
+    with open(inp_path, 'r', errors='replace') as f:
         for line in f:
             line = line.strip()
-            
-            # 检测 *NODE 节开始
-            if line.startswith('*NODE'):
-                in_node_section = True
+            if not line or line.startswith('**'):
                 continue
-            
-            # 检测节结束（下一个 * 开头的命令）
-            if in_node_section and line.startswith('*'):
-                break
-            
-            # 解析节点坐标
-            if in_node_section and line and not line.startswith('**'):
-                # 格式: node_id, x, y, z
-                # 例: 1, -3.378970000e+01, -1.175380000e+02, -4.689600000e+01
+            up = line.upper()
+            if up.startswith('*NODE'):
+                in_node = True; in_elem = False; continue
+            if up.startswith('*ELEMENT'):
+                in_elem = True; in_node = False; continue
+            if line.startswith('*'):
+                in_node = False; in_elem = False; continue
+            if in_node:
                 parts = line.split(',')
                 if len(parts) >= 4:
                     try:
-                        # 跳过节点ID，只取 x, y, z
-                        x = float(parts[1].strip())
-                        y = float(parts[2].strip())
-                        z = float(parts[3].strip())
+                        nid = int(parts[0].strip())
+                        x   = float(parts[1].strip())
+                        y   = float(parts[2].strip())
+                        z   = float(parts[3].strip())
+                        node_id_list.append(nid)
                         points.append([x, y, z])
                     except ValueError:
                         continue
-    
-    return np.array(points, dtype=np.float32)
+            elif in_elem:
+                parts = line.split(',')
+                # 格式: elem_id, n1, n2, n3  (S3R 三节点三角形)
+                if len(parts) >= 4:
+                    try:
+                        n1 = int(parts[1].strip())
+                        n2 = int(parts[2].strip())
+                        n3 = int(parts[3].strip())
+                        raw_faces.append((n1, n2, n3))
+                    except ValueError:
+                        continue
+
+    pts_arr = np.array(points, dtype=np.float32)   # (N, 3)
+
+    if not raw_faces:
+        return pts_arr, np.zeros((0, 3), dtype=np.int32)
+
+    # 构建 node_id → array_index 映射
+    id2idx = {nid: idx for idx, nid in enumerate(node_id_list)}
+    faces = []
+    for n1, n2, n3 in raw_faces:
+        if n1 in id2idx and n2 in id2idx and n3 in id2idx:
+            faces.append((id2idx[n1], id2idx[n2], id2idx[n3]))
+    tri_arr = np.array(faces, dtype=np.int32)  # (T, 3)
+    return pts_arr, tri_arr
 
 
 def convert_dataset(input_root, output_root):
@@ -102,10 +130,12 @@ def convert_dataset(input_root, output_root):
         lm_npy_path = os.path.join(output_dir, 'nose_landmarks.npy')
         
         try:
-            # 解析点云
+            # 解析点云（含三角面网格）
             if os.path.exists(pc_inp_path):
-                pc_points = parse_inp_file(pc_inp_path)
+                pc_points, triangles = parse_inp_file_with_mesh(pc_inp_path)
                 np.save(pc_npy_path, pc_points)
+                tri_npy_path = os.path.join(output_dir, 'triangles.npy')
+                np.save(tri_npy_path, triangles)
                 stats['pc_points'].append(len(pc_points))
             else:
                 raise FileNotFoundError(f"缺少文件: {pc_inp_path}")
@@ -163,7 +193,7 @@ def convert_dataset(input_root, output_root):
 def main():
     # 路径配置
     input_root = os.path.join(project_root, 'pointcloud')
-    output_root = os.path.join(project_root, 'data', 'real_pointcloud')
+    output_root = os.path.join(project_root, 'data', 'pointcloud')
     
     if not os.path.exists(input_root):
         print(f"错误: 输入目录不存在: {input_root}")

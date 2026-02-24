@@ -12,7 +12,7 @@ Stage 2  : NEW  PointNet2HeatmapS2
 Run:
     python scripts/training/train_heatmap_nasal_tip.py
 """
-import copy, json, os, sys
+import copy, json, os, sys, zlib
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -186,10 +186,14 @@ def fps(pts, n, seed=None):
     return pts[idx]
 
 
+def stable_seed(name: str, base_seed: int = RANDOM_SEED) -> int:
+    return (zlib.adler32(name.encode("utf-8")) + int(base_seed)) & 0xFFFFFFFF
+
+
 def load_data():
     names = sorted([d for d in os.listdir(EXPORT_ROOT)
                     if os.path.isdir(os.path.join(EXPORT_ROOT, d))])
-    feats, labels, scales, valid_names = [], [], [], []
+    feats, labels, scales, valid_names, full_clouds = [], [], [], [], []
     for name in tqdm(names, desc="Loading data"):
         pc_path = os.path.join(EXPORT_ROOT, name, "pointcloud_full.npy")
         lm_path = os.path.join(EXPORT_ROOT, name, "nose_landmarks.npy")
@@ -207,13 +211,14 @@ def load_data():
         scale    = float(np.std(pc_c)); scale = scale if scale > 1e-6 else 1.0
         pc_c    /= scale
         target_c = (target - centroid) / scale
-        pc_s     = fps(pc_c, MAX_POINTS, seed=abs(hash(name)) % 10000)
+        pc_s     = fps(pc_c, MAX_POINTS, seed=stable_seed(name, RANDOM_SEED))
         feats.append(pc_s.T.astype(np.float32))
         labels.append(target_c.astype(np.float32))
         scales.append(np.float32(scale))
         valid_names.append(name)
+        full_clouds.append(pc_c.astype(np.float32))
     return (np.stack(feats), np.stack(labels),
-            np.array(scales, dtype=np.float32), valid_names)
+            np.array(scales, dtype=np.float32), valid_names, full_clouds)
 
 
 def predict_stage1(model, X):
@@ -394,25 +399,25 @@ def train_stage2_heatmap(model_s1, Xtr, Ytr, Str, radius):
 
 
 # ── Evaluation ────────────────────────────────────────────────────────────────
-def evaluate(model_s1, model_s2, Xte, Yte, Ste, radius):
+def evaluate(model_s1, model_s2, Xte, Yte, Ste, full_clouds_te, radius):
     model_s1.eval(); model_s2.eval()
     coarse_mm, refined_mm, snapped_mm = [], [], []
 
     for i in range(len(Xte)):
-        pc = Xte[i].T                           # (N, 3)
+        pc_fps = Xte[i].T                       # (N, 3)
+        pc_full = full_clouds_te[i]
         ctr_n = predict_stage1(model_s1, Xte[i:i+1])[0]
 
-        p_np, patch_pts = extract_patch(pc, ctr_n, radius)
+        p_np, patch_pts = extract_patch(pc_fps, ctr_n, radius)
         with torch.no_grad():
             pred_r, scores_t, l1_xyz_t = model_s2(
                 torch.from_numpy(p_np[None]).float().to(device))
         pred_r = pred_r.cpu().numpy().reshape(3)
         refined = ctr_n + pred_r
 
-        # Snap 1: nearest surface point to soft-argmax prediction (comparable to baseline)
-        patch_global = ctr_n + p_np.T          # (512, 3) global positions
-        snap_idx     = np.argmin(np.linalg.norm(patch_global - refined, axis=1))
-        snapped      = patch_global[snap_idx]
+        # Snap 1: nearest point on raw full cloud (normalised space)
+        snap_idx     = np.argmin(np.linalg.norm(pc_full - refined, axis=1))
+        snapped      = pc_full[snap_idx]
 
         # Snap 2: argmax of heatmap scores (hard peak)
         scores_np   = scores_t.cpu().numpy()[0]
@@ -469,7 +474,7 @@ def main():
     print(f"{'='*65}\n")
 
     # Load data
-    X, Y, Scales, names = load_data()
+    X, Y, Scales, names, full_clouds = load_data()
     print(f"Loaded {len(X)} samples.")
 
     # Fixed train/test split (same as existing pipelines: seed=42, 10% test)
@@ -480,6 +485,7 @@ def main():
     train_idx = np.setdiff1d(np.arange(n), test_idx)
     Xtr, Ytr, Str = X[train_idx], Y[train_idx], Scales[train_idx]
     Xte, Yte, Ste = X[test_idx],  Y[test_idx],  Scales[test_idx]
+    full_clouds_te = [full_clouds[i] for i in test_idx]
     print(f"Train: {len(Xtr)}  Test: {len(Xte)}")
 
     if args.eval_only:
@@ -507,7 +513,7 @@ def main():
 
     # Evaluate
     print(f"\n── Final Evaluation on {len(Xte)} test samples ──")
-    results = evaluate(model_s1, model_s2, Xte, Yte, Ste, STAGE2_RADIUS)
+    results = evaluate(model_s1, model_s2, Xte, Yte, Ste, full_clouds_te, STAGE2_RADIUS)
 
     # Compare with baseline
     baseline_path = os.path.join(ROOT_DIR, "results", f"{LM_TAG}_grid_search_cv_eval.json")

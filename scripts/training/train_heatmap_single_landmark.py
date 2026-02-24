@@ -12,7 +12,7 @@ Heatmap Soft-Argmax Stage-2 Training — 任意单个地标
   python scripts/training/train_heatmap_single_landmark.py --landmark glabella
   python scripts/training/train_heatmap_single_landmark.py --landmark zygion_r --eval-only
 """
-import argparse, copy, json, os, sys
+import argparse, copy, json, os, sys, zlib
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -141,10 +141,14 @@ def fps(pts, n, seed=None):
     idx = rng.choice(pts.shape[0], n, replace=pts.shape[0] < n)
     return pts[idx]
 
+
+def stable_seed(name: str, base_seed: int = RANDOM_SEED) -> int:
+    return (zlib.adler32(name.encode("utf-8")) + int(base_seed)) & 0xFFFFFFFF
+
 def load_data(lm_index):
     names = sorted([d for d in os.listdir(EXPORT_ROOT)
                     if os.path.isdir(os.path.join(EXPORT_ROOT, d))])
-    feats, labels, scales, valid = [], [], [], []
+    feats, labels, scales, valid, full_clouds = [], [], [], [], []
     for name in tqdm(names, desc="加载数据"):
         pc_p = os.path.join(EXPORT_ROOT, name, "pointcloud_full.npy")
         lm_p = os.path.join(EXPORT_ROOT, name, "nose_landmarks.npy")
@@ -158,11 +162,12 @@ def load_data(lm_index):
         centroid = pc.mean(0);  pc_c = pc - centroid
         scale    = float(np.std(pc_c)); scale = scale if scale > 1e-6 else 1.0
         pc_c /= scale;  target_c = (target - centroid) / scale
-        pc_s = fps(pc_c, MAX_POINTS, seed=abs(hash(name)) % 10000)
+        pc_s = fps(pc_c, MAX_POINTS, seed=stable_seed(name, RANDOM_SEED))
         feats.append(pc_s.T.astype(np.float32))
         labels.append(target_c.astype(np.float32))
         scales.append(np.float32(scale));  valid.append(name)
-    return np.stack(feats), np.stack(labels), np.array(scales, np.float32), valid
+        full_clouds.append(pc_c.astype(np.float32))
+    return np.stack(feats), np.stack(labels), np.array(scales, np.float32), valid, full_clouds
 
 def predict_stage1(model, X):
     model.eval()
@@ -189,15 +194,16 @@ def augment_batch(pc, lbl, dev):
     pc_r = pc_r + torch.randn(B,N,3,device=dev)*0.005
     return pc_r.transpose(1,2), lbl_r
 
-def extract_patch(pc_full, center, radius):
+def extract_patch(pc_full, center, radius, rng=None):
     dists = np.linalg.norm(pc_full - center, axis=1)
     inside = np.where(dists < radius)[0]
     if inside.size == 0: inside = np.argsort(dists)[:PATCH_POINTS]
+    rng = np.random if rng is None else rng
     if inside.size < PATCH_POINTS:
         inside = np.concatenate([inside,
-            np.random.choice(inside, PATCH_POINTS-inside.size, replace=True)])
+            rng.choice(inside, PATCH_POINTS-inside.size, replace=True)])
     else:
-        inside = np.random.choice(inside, PATCH_POINTS, replace=False)
+        inside = rng.choice(inside, PATCH_POINTS, replace=False)
     return (pc_full[inside]-center).T.astype(np.float32), pc_full[inside]
 
 
@@ -314,21 +320,23 @@ def train_stage2_heatmap(model_s1, Xtr, Ytr, Str, lm_tag, radius):
 
 
 # ── 测试集评估 ────────────────────────────────────────────────────────────────
-def evaluate(model_s1, model_s2, Xte, Yte, Ste, radius, lm_tag):
+def evaluate(model_s1, model_s2, Xte, Yte, Ste, full_clouds_te, radius, lm_tag, eval_seed=RANDOM_SEED):
     model_s1.eval(); model_s2.eval()
     coarse_mm, refined_mm, snapped_mm = [], [], []
     for i in range(len(Xte)):
-        pc    = Xte[i].T
+        pc_fps = Xte[i].T
+        pc_full = full_clouds_te[i]
         ctr_n = predict_stage1(model_s1, Xte[i:i+1])[0]
-        p_np, patch_pts = extract_patch(pc, ctr_n, radius)
+        rng_i = np.random.RandomState(int(eval_seed) + i)
+        p_np, patch_pts = extract_patch(pc_fps, ctr_n, radius, rng=rng_i)
         with torch.no_grad():
             pred_r, scores_t, _ = model_s2(
                 torch.from_numpy(p_np[None]).float().to(device))
         pred_r    = pred_r.cpu().numpy().reshape(3)
         refined   = ctr_n + pred_r
-        patch_g   = ctr_n + p_np.T
-        snap_idx  = np.argmin(np.linalg.norm(patch_g - refined, axis=1))
-        snapped   = patch_g[snap_idx]
+        # snap to full raw point cloud (normalised space)
+        snap_idx  = np.argmin(np.linalg.norm(pc_full - refined, axis=1))
+        snapped   = pc_full[snap_idx]
         sc = Ste[i]
         e_c = np.linalg.norm(ctr_n   - Yte[i]) * sc
         e_r = np.linalg.norm(refined - Yte[i]) * sc
@@ -354,7 +362,14 @@ def main():
                     help="要训练的地标，例如 nasal_tip / glabella / zygion_r ...")
     ap.add_argument("--eval-only", action="store_true",
                     help="跳过训练，直接加载已保存模型进行评估")
+    ap.add_argument("--seed", type=int, default=RANDOM_SEED,
+                    help="固定随机种子（用于数据拆分与评估采样），默认42")
     args = ap.parse_args()
+
+    np.random.seed(args.seed)
+    torch.manual_seed(args.seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(args.seed)
 
     cfg      = LANDMARK_REGISTRY[args.landmark]
     lm_index = cfg["index"]
@@ -375,15 +390,16 @@ def main():
     print(f"  radius={radius}  sigma={SIGMA_HEATMAP}  lambda_h={LAMBDA_H}")
     print(f"{'='*65}\n")
 
-    X, Y, Scales, names = load_data(lm_index)
+    X, Y, Scales, names, full_clouds = load_data(lm_index)
     print(f"共加载 {len(X)} 个样本")
 
     n = len(X);  n_test = max(1, int(n*0.1))
-    rng = np.random.RandomState(RANDOM_SEED)
+    rng = np.random.RandomState(args.seed)
     test_idx  = rng.choice(n, n_test, replace=False)
     train_idx = np.setdiff1d(np.arange(n), test_idx)
     Xtr, Ytr, Str = X[train_idx], Y[train_idx], Scales[train_idx]
     Xte, Yte, Ste = X[test_idx],  Y[test_idx],  Scales[test_idx]
+    full_clouds_te = [full_clouds[i] for i in test_idx]
     print(f"训练: {len(Xtr)}  测试: {len(Xte)}")
 
     s1_path = os.path.join(MODELS_DIR, f"pointnet2_{lm_tag}_stage1_final.pth")
@@ -415,7 +431,7 @@ def main():
 
     # 评估
     print(f"\n── 测试集评估 ({lm_tag}, {len(Xte)} 个样本) ──")
-    results = evaluate(model_s1, model_s2, Xte, Yte, Ste, radius, lm_tag)
+    results = evaluate(model_s1, model_s2, Xte, Yte, Ste, full_clouds_te, radius, lm_tag, eval_seed=args.seed)
 
     # 与基线对比
     baseline_path = os.path.join(ROOT_DIR, "results", f"{lm_tag}_grid_search_cv_eval.json")

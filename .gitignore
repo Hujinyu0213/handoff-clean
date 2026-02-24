@@ -1,23 +1,36 @@
-__pycache__/
+﻿__pycache__/
 *.pyc
+*.pyo
 .vscode/
 
-# 大文件和模型权重
+# Python build artefacts
+*.egg-info/
+dist/
+build/
+*.egg
+
+# Large binary / model weights
 *.pth
 *.npy
-data/pointcloud/
+*.ply
+*.obj
+*.stl
+*.vtk
 
-# 结果文件（保留文件夹结构）
-results/training_histories/*.json
-results/test_evaluations/*.json
-results/model_comparisons/*.json
-results/model_comparisons/*.csv
-results/figures/*.png
-results/archived/
+# ── Directories excluded from the repository ──────────────────────────────────
 
-# Windows 系统文件
+# Raw & processed input data
+data/
+landmarks_seperate/
+pointcloud/
+
+# All generated results (logs, predictions, figures, evaluations, etc.)
+results/
+
+# Model weight backups
+model_backups/
+
+# ── OS / editor noise ─────────────────────────────────────────────────────────
 Thumbs.db
 *.db
-
-# 模型备份
-model_backups/
+.DS_Store
