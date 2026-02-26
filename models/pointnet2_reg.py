@@ -17,8 +17,59 @@ try:
         PointnetSAModule as PointNetSetAbstraction,
     )
 except ImportError:
-    # Fallback: if packaged import fails, keep previous search path behavior
-    from pointnet2_utils import PointNetSetAbstractionMsg, PointNetSetAbstraction
+    # Fallback: wrap legacy API to expose the same interface as pointnet2_ops.
+    from pointnet2_utils import (
+        PointNetSetAbstractionMsg as _LegacySAMsg,
+        PointNetSetAbstraction as _LegacySA,
+    )
+
+    class PointNetSetAbstractionMsg(nn.Module):
+        """Adapter: legacy PointNetSetAbstractionMsg with pointnet2_ops-compatible interface.
+
+        pointnet2_ops  : __init__(npoint, radii, nsamples, mlps, use_xyz=True)
+                          mlps[i] = [in_channel, d1, d2, ...]
+                          forward: xyz(B,N,3), features(B,C,N) → new_xyz(B,S,3), new_pts(B,D',S)
+        legacy         : __init__(npoint, radius_list, nsample_list, in_channel, mlp_list)
+                          in_channel is feature dim (xyz added internally as +3)
+                          mlp_list[i] = [d1, d2, ...]   (no in_channel prefix)
+                          forward: xyz(B,3,N), points(B,D,N) → new_xyz(B,3,S), new_pts(B,D',S)
+        """
+        def __init__(self, npoint, radii, nsamples, mlps, use_xyz=True):
+            super().__init__()
+            in_channel = mlps[0][0]            # feature dim shared across all groups
+            mlp_list = [m[1:] for m in mlps]   # strip the in_channel prefix
+            self._impl = _LegacySAMsg(npoint, radii, nsamples, in_channel, mlp_list)
+
+        def forward(self, xyz, features):
+            # xyz: (B, N, 3) → (B, 3, N) for legacy
+            xyz_t = xyz.transpose(1, 2).contiguous()
+            new_xyz, new_points = self._impl(xyz_t, features)
+            # new_xyz from legacy: (B, 3, S) → (B, S, 3) to match pointnet2_ops output
+            new_xyz = new_xyz.transpose(1, 2).contiguous()
+            return new_xyz, new_points
+
+    class PointNetSetAbstraction(nn.Module):
+        """Adapter: legacy global SA with pointnet2_ops-compatible interface.
+
+        pointnet2_ops  : __init__(npoint=None, radius=None, nsample=None, mlp=[in_ch, d1,...], use_xyz=True)
+        legacy         : __init__(npoint, radius, nsample, in_channel, mlp, group_all)
+                          in_channel = feature_dim + 3 (xyz is concatenated in sample_and_group_all)
+                          mlp = [d1, d2, ...]
+        """
+        def __init__(self, npoint, radius, nsample, mlp, use_xyz=True):
+            super().__init__()
+            in_channel = mlp[0] + 3   # xyz (3) is concatenated to features in group_all
+            mlp_list = mlp[1:]
+            group_all = (npoint is None)
+            self._impl = _LegacySA(npoint, radius, nsample, in_channel, mlp_list, group_all)
+
+        def forward(self, xyz, features):
+            # xyz: (B, N, 3) → (B, 3, N) for legacy
+            xyz_t = xyz.transpose(1, 2).contiguous()
+            new_xyz, new_points = self._impl(xyz_t, features)
+            # new_xyz: (B, 3, S) → (B, S, 3)
+            new_xyz = new_xyz.transpose(1, 2).contiguous()
+            return new_xyz, new_points
 
 class PointNet2RegMSG(nn.Module):
     """

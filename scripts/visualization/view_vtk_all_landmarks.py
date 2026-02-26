@@ -16,7 +16,7 @@ Usage (screenshot):
   python scripts/visualization/view_vtk_all_landmarks.py \\
       --sample F001_NE00WH_F3D_THIBAULT \\
       --pred-dir results/predicted_points_all_landmarks_heatmap/F001_NE00WH_F3D_THIBAULT \\
-      --view front --project-root . --screenshot results/viz_all_F001.png
+      --view front --project-root . --screenshot results/figures/viz_all_F001.png
 
 Colour legend (by prediction type — same as view_vtk_9landmarks):
   Orange (small)  = Stage1 coarse

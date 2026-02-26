@@ -14,7 +14,7 @@ Usage (interactive):
 
 Usage (screenshot):
   python scripts/visualization/view_vtk_9landmarks.py --sample F001_NE00WH_F3D_THIBAULT \\
-      --view front --screenshot results/F001_9lm_front.png
+      --view front --screenshot results/figures/F001_9lm_front.png
 """
 import argparse, os, sys
 from pathlib import Path

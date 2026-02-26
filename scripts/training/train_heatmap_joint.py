@@ -40,15 +40,58 @@ ROOT_DIR    = os.path.dirname(os.path.dirname(BASE_DIR))
 MODELS_DIR  = os.path.join(ROOT_DIR, "models")
 RESULTS_DIR = os.path.join(ROOT_DIR, "results")
 EXPORT_ROOT = os.path.join(ROOT_DIR, "data", "pointcloud")
-for p in [ROOT_DIR, MODELS_DIR]:
+UTILS_DIR   = os.path.join(ROOT_DIR, "scripts", "utils")
+for p in [ROOT_DIR, MODELS_DIR, UTILS_DIR]:
     if p not in sys.path: sys.path.insert(0, p)
 
 from pointnet2_reg import PointNet2RegMSG
-from pointnet2_ops.pointnet2_utils import furthest_point_sample
+try:
+    from pointnet2_ops.pointnet2_utils import furthest_point_sample as _fps_cuda
+    def furthest_point_sample(xyz_tensor, npoint):
+        return _fps_cuda(xyz_tensor, npoint)
+except ImportError:
+    def furthest_point_sample(xyz_tensor, npoint):
+        """Pure-Python FPS fallback (no CUDA required)."""
+        B, N, _ = xyz_tensor.shape
+        device = xyz_tensor.device
+        idx = torch.zeros(B, npoint, dtype=torch.long, device=device)
+        dist = torch.full((B, N), 1e10, device=device)
+        farthest = torch.zeros(B, dtype=torch.long, device=device)
+        for i in range(npoint):
+            idx[:, i] = farthest
+            sel = xyz_tensor[torch.arange(B), farthest].unsqueeze(1)  # (B,1,3)
+            d = ((xyz_tensor - sel) ** 2).sum(-1)                      # (B,N)
+            dist = torch.min(dist, d)
+            farthest = dist.argmax(-1)
+        return idx
+
 try:
     from pointnet2_ops.pointnet2_modules import PointnetSAModuleMSG as PointNetSetAbstractionMsg
 except ImportError:
-    from pointnet2_utils import PointNetSetAbstractionMsg
+    from pointnet2_utils import PointNetSetAbstractionMsg as _LegacySAMsg
+
+    class PointNetSetAbstractionMsg(nn.Module):
+        """Adapter: 将旧版 pointnet2_utils 接口适配为 pointnet2_ops 兼容接口。
+        旧版: __init__(npoint, radius_list, nsample_list, in_channel, mlp_list)
+              mlp_list[i] = [d1, d2, ...]  不含 in_channel
+              forward: xyz(B,3,N), points(B,D,N) → new_xyz(B,3,S), new_pts(B,D',S)
+        新版: __init__(npoint, radii, nsamples, mlps, use_xyz=True)
+              mlps[i] = [in_channel, d1, d2, ...]
+              forward: xyz(B,N,3), features(B,C,N) → new_xyz(B,S,3), new_pts(B,D',S)
+        """
+        def __init__(self, npoint, radii, nsamples, mlps, use_xyz=True):
+            super().__init__()
+            in_channel = mlps[0][0]
+            mlp_list = [m[1:] for m in mlps]
+            self._impl = _LegacySAMsg(npoint, radii, nsamples, in_channel, mlp_list)
+
+        def forward(self, xyz, features):
+            # xyz: (B,N,3) → (B,3,N) for legacy
+            xyz_t = xyz.transpose(1, 2).contiguous()
+            new_xyz, new_points = self._impl(xyz_t, features)
+            # new_xyz: (B,3,S) → (B,S,3) to match pointnet2_ops output
+            new_xyz = new_xyz.transpose(1, 2).contiguous()
+            return new_xyz, new_points
 
 # ── 地标注册表 ────────────────────────────────────────────────────────────────
 LANDMARK_NAMES = [
@@ -73,7 +116,7 @@ HYBRID_RADII = {
 RADII = [HYBRID_RADII[lm] for lm in LANDMARK_NAMES]
 
 # ── 超参数 ────────────────────────────────────────────────────────────────────
-MAX_POINTS   = 8192
+MAX_POINTS   = 16384   # 从三角网格均匀重采样（方案A）
 PATCH_POINTS = 512
 K_FOLDS      = 5
 SEEDS        = [42, 123, 2024]
@@ -215,6 +258,38 @@ def fps(pts, n, seed=None):
     rng = np.random.RandomState(seed if seed is not None else 0)
     idx = rng.choice(pts.shape[0], n, replace=pts.shape[0] < n)
     return pts[idx]
+
+
+def sample_mesh_uniform(vertices, triangles, n_points, seed=None):
+    """从三角网格按面积加权均匀采样 n_points 个点（方案A）。
+
+    采样点落在真实曲面上，不是点云插值造假，精度等于原始扫描仪精度。
+
+    Args:
+        vertices  : (V, 3) float32 — 归一化后的顶点坐标
+        triangles : (T, 3) int32  — 0-indexed 三角面
+        n_points  : int
+        seed      : int or None
+    Returns:
+        (n_points, 3) float32
+    """
+    rng = np.random.RandomState(seed if seed is not None else 0)
+    v0 = vertices[triangles[:, 0]]
+    v1 = vertices[triangles[:, 1]]
+    v2 = vertices[triangles[:, 2]]
+    # 按面积加权选三角形
+    areas = 0.5 * np.linalg.norm(np.cross(v1 - v0, v2 - v0), axis=1)
+    areas = np.maximum(areas, 1e-12)          # 避免退化三角形
+    probs = areas / areas.sum()
+    chosen = rng.choice(len(triangles), size=n_points, p=probs)
+    # 重心坐标随机采样（折叠法保证均匀分布）
+    r1 = rng.rand(n_points, 1).astype(np.float32)
+    r2 = rng.rand(n_points, 1).astype(np.float32)
+    mask = (r1 + r2) > 1.0
+    r1[mask] = 1.0 - r1[mask]
+    r2[mask] = 1.0 - r2[mask]
+    pts = (1.0 - r1 - r2) * v0[chosen] + r1 * v1[chosen] + r2 * v2[chosen]
+    return pts.astype(np.float32)
 
 
 def augment_batch(pc, lbl, dev):
@@ -388,7 +463,7 @@ def percentile_stats(errors):
 def load_data():
     """
     返回:
-      X          : (N, 3, 8192) float32  — FPS 归一化点云
+      X          : (N, 3, MAX_POINTS) float32  — 网格均匀采样归一化点云（方案A）
       Y          : (N, 9, 3)   float32  — 归一化地标坐标
       Scales     : (N,)        float32  — std scale (mm)
       names      : list[str]
@@ -416,8 +491,14 @@ def load_data():
         scale = scale if scale > 1e-6 else 1.0
         pc_c /= scale
         lm9_c = (lm9 - centroid) / scale       # (9, 3)
-        pc_fps = fps(pc_c, MAX_POINTS, seed=abs(hash(name)) % 10000)
-        X_list.append(pc_fps.T.astype(np.float32))    # (3, 8192)
+        # 方案A：从三角网格均匀采样 MAX_POINTS 个点；无网格时回退到 fps
+        samp_seed = abs(hash(name)) % 10000
+        if os.path.exists(tri_p):
+            _tri_tmp = np.load(tri_p)
+            pc_fps = sample_mesh_uniform(pc_c, _tri_tmp, MAX_POINTS, seed=samp_seed)
+        else:
+            pc_fps = fps(pc_c, MAX_POINTS, seed=samp_seed)
+        X_list.append(pc_fps.T.astype(np.float32))    # (3, MAX_POINTS)
         Y_list.append(lm9_c.astype(np.float32))       # (9, 3)
         S_list.append(np.float32(scale))
         valid.append(name)
@@ -429,7 +510,7 @@ def load_data():
             n_with_mesh += 1
         else:
             tris.append(None)   # 没有网格时用 None
-    X = np.stack(X_list)       # (N, 3, 8192)
+    X = np.stack(X_list)       # (N, 3, MAX_POINTS)
     Y = np.stack(Y_list)       # (N, 9, 3)
     S = np.array(S_list, dtype=np.float32)
     print(f"[数据] 共 {len(X)} 个样本，其中 {n_with_mesh} 个有三角网格")

@@ -113,7 +113,7 @@ def main():
     plotter.show_grid()
 
     if args.offscreen:
-        out_img = Path(args.screenshot) if args.screenshot else (root / "results" / f"{args.sample}_overlay.png")
+        out_img = Path(args.screenshot) if args.screenshot else (root / "results" / "figures" / f"{args.sample}_overlay.png")
         out_img.parent.mkdir(parents=True, exist_ok=True)
         plotter.screenshot(str(out_img))
         print(f"Saved screenshot: {out_img}")

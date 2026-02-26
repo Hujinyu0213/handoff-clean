@@ -5,7 +5,7 @@ Usage (screenshot):
   python scripts/visualization/view_vtk_nasal_tip.py \\
       --sample F001_NE00WH_F3D_THIBAULT \\
       --pred-dir results/predicted_points_nasal_tip \\
-      --view side --screenshot results/viz_F001_side.png
+      --view side --screenshot results/figures/viz_F001_side.png
 
 Usage (interactive window):
   python scripts/visualization/view_vtk_nasal_tip.py \\
