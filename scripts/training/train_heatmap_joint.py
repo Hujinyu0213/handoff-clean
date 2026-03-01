@@ -45,6 +45,7 @@ for p in [ROOT_DIR, MODELS_DIR, UTILS_DIR]:
     if p not in sys.path: sys.path.insert(0, p)
 
 from pointnet2_reg import PointNet2RegMSG
+from point_transformer_reg import PointTransformerReg
 try:
     from pointnet2_ops.pointnet2_utils import furthest_point_sample as _fps_cuda
     def furthest_point_sample(xyz_tensor, npoint):
@@ -103,15 +104,15 @@ N_LANDMARKS = len(LANDMARK_NAMES)
 # Hybrid radius（归一化单位，来自 2026-02-17 实验）
 # 实际约 12~21 mm（scale≈37.5mm × radius_norm）
 HYBRID_RADII = {
-    "glabella":  0.37,
+    "glabella":  0.44,   # enlarged: 0.37->0.44 to fix PT coverage 92.5%->~99%
     "nasion":    0.33,
     "rhinion":   0.35,
     "nasal_tip": 0.55,
     "subnasale": 0.38,
     "alare_r":   0.37,
     "alare_l":   0.36,
-    "zygion_r":  0.57,
-    "zygion_l":  0.51,
+    "zygion_r":  0.66,   # enlarged: 0.57->0.66 for better zygion coverage
+    "zygion_l":  0.62,   # enlarged: 0.51->0.62 for better zygion coverage
 }
 RADII = [HYBRID_RADII[lm] for lm in LANDMARK_NAMES]
 
@@ -125,6 +126,29 @@ SIGMA_DEFAULT= 0.04
 LAMBDA_H     = 0.5
 CENTER_JITTER= 0.05
 MIX_PROB     = 0.5
+
+# Stage 1 backbone: 'pn2' = PointNet++, 'pt' = Point Transformer
+_S1_BACKBONE = "pn2"  # overridden by --backbone argument
+
+def build_s1_model():
+    """Factory: build Stage 1 model selected by _S1_BACKBONE."""
+    if _S1_BACKBONE == "pt":
+        return PointTransformerReg(
+            output_dim=N_LANDMARKS * 3,
+            dropout=DROPOUT_S1,
+            dims=(128, 256, 512),   # larger capacity: ~5M params vs 1.3M
+            n_pts=(2048, 512, 128),
+            k=16,
+        )
+    else:  # default: pn2
+        return PointNet2RegMSG(
+            output_dim=N_LANDMARKS * 3,
+            normal_channel=False,
+            dropout=DROPOUT_S1,
+            sa1_radii=SA1_RADII_S1,
+            sa2_radii=SA2_RADII_S1,
+        )
+
 
 # Stage 1
 BATCH_SIZE_S1    = 8
@@ -319,6 +343,24 @@ def augment_batch(pc, lbl, dev):
     else:
         lbl_r = lbl_r + sh.squeeze(1)
     pc_r = pc_r + torch.randn(B,N,3,device=dev)*0.005
+
+    # 5. Left-right mirror flip (50% prob)
+    # X axis = left-right direction after normalization.
+    # Bilateral landmark pairs: alare_r(5)<->alare_l(6), zygion_r(7)<->zygion_l(8)
+    flip_idx = (torch.rand(B, device=dev) < 0.5).nonzero(as_tuple=True)[0]
+    if len(flip_idx) > 0:
+        pc_r[flip_idx, :, 0] = -pc_r[flip_idx, :, 0]
+        if lbl.dim() == 3:   # (B, 9, 3)
+            lbl_r[flip_idx, :, 0] = -lbl_r[flip_idx, :, 0]
+            saved_5 = lbl_r[flip_idx, 5].clone()
+            saved_7 = lbl_r[flip_idx, 7].clone()
+            lbl_r[flip_idx, 5] = lbl_r[flip_idx, 6]
+            lbl_r[flip_idx, 6] = saved_5
+            lbl_r[flip_idx, 7] = lbl_r[flip_idx, 8]
+            lbl_r[flip_idx, 8] = saved_7
+        else:                # (B, 3) single landmark
+            lbl_r[flip_idx, 0] = -lbl_r[flip_idx, 0]
+
     return pc_r.transpose(1,2), lbl_r
 
 
@@ -474,7 +516,7 @@ def load_data():
                            if os.path.isdir(os.path.join(EXPORT_ROOT, d))])
     X_list, Y_list, S_list, valid, clouds, tris = [], [], [], [], [], []
     n_with_mesh = 0
-    for name in tqdm(sample_names, desc="加载数据"):
+    for name in tqdm(sample_names, desc="loading data", ascii=True, file=sys.stdout):
         pc_p  = os.path.join(EXPORT_ROOT, name, "pointcloud_full.npy")
         lm_p  = os.path.join(EXPORT_ROOT, name, "nose_landmarks.npy")
         tri_p = os.path.join(EXPORT_ROOT, name, "triangles.npy")
@@ -513,10 +555,10 @@ def load_data():
     X = np.stack(X_list)       # (N, 3, MAX_POINTS)
     Y = np.stack(Y_list)       # (N, 9, 3)
     S = np.array(S_list, dtype=np.float32)
-    print(f"[数据] 共 {len(X)} 个样本，其中 {n_with_mesh} 个有三角网格")
+    print(f"[data] {len(X)} samples, {n_with_mesh} with triangle mesh")
     if n_with_mesh == 0:
-        print("  [提示] 未找到 triangles.npy，snap 将使用局部平面拟合。")
-        print("  [提示] 请先运行: python scripts/data_processing/convert_inp_to_npy.py")
+        print("  [warn] triangles.npy not found; snap will fall back to local plane fit.")
+        print("  [warn] run: python scripts/data_processing/convert_inp_to_npy.py")
     return X, Y, S, valid, clouds, tris
 
 
@@ -527,8 +569,8 @@ def load_data():
 def print_coverage(X, Y, coarse, radii, tag="训练集"):
     """统计每个地标GT是否落在patch内（以Stage1粗预测为patch中心）"""
     N = len(X)
-    print(f"\n── GT覆盖率统计 [{tag}，N={N}] ──")
-    print(f"  {'地标':<12} {'radius':>8} {'覆盖率':>8} {'GT-ctr均距':>12}")
+    print(f"\n-- GT coverage [{tag}, N={N}] --")
+    print(f"  {'landmark':<12} {'radius':>8} {'coverage':>9} {'GT-ctr dist':>12}")
     print("  " + "-"*45)
     for k, lm in enumerate(LANDMARK_NAMES):
         r = radii[k]
@@ -565,7 +607,7 @@ def joint_collate(batch):
 
 
 class JointPatchDataset(Dataset):
-    def __init__(self, X, Y, coarse_all, radii, jitter_std, mode="train", mix_prob=0.5):
+    def __init__(self, X, Y, coarse_all, radii, jitter_std, mode="train", mix_prob=0.0):
         self.X = X; self.Y = Y; self.coarse_all = coarse_all
         self.radii = radii; self.jitter_std = jitter_std
         self.mode = mode; self.mix_prob = mix_prob
@@ -628,8 +670,7 @@ def train_stage1_kfold(Xtr, Ytr, Str, tag):
         loader = DataLoader(
             TensorDataset(torch.from_numpy(Xf).float(), torch.from_numpy(Yf.reshape(len(Yf),-1)).float()),
             batch_size=BATCH_SIZE_S1, shuffle=True)
-        model = PointNet2RegMSG(output_dim=N_LANDMARKS*3, normal_channel=False,
-                                dropout=DROPOUT_S1, sa1_radii=SA1_RADII_S1, sa2_radii=SA2_RADII_S1).to(device)
+        model = build_s1_model().to(device)
         opt   = torch.optim.Adam(model.parameters(), lr=LR_S1)
         sched = torch.optim.lr_scheduler.StepLR(opt, LR_DECAY_STEP_S1, LR_DECAY_GAMMA_S1)
         Xv_t  = torch.from_numpy(Xv).float().to(device)
@@ -657,18 +698,17 @@ def train_stage1_kfold(Xtr, Ytr, Str, tag):
         fold_best_eps.append(best_ep)
 
     best_epoch = int(np.median(fold_best_eps))
-    print(f"\n[Stage1] 中位最优 epoch={best_epoch}  各折={fold_best_eps}")
+    print(f"\n[Stage1] best epoch (median)={best_epoch}  per-fold={fold_best_eps}")
     return best_epoch
 
 
 def train_stage1_full(Xtr, Ytr, Str, best_epoch, tag):
     """全量重训 best_epoch 步"""
-    print(f"\n[Stage1] 全量重训 {best_epoch} epochs on {len(Xtr)} 样本")
+    print(f"\n[Stage1] full retrain {best_epoch} epochs on {len(Xtr)} samples")
     loader = DataLoader(
         TensorDataset(torch.from_numpy(Xtr).float(), torch.from_numpy(Ytr.reshape(len(Ytr),-1)).float()),
         batch_size=BATCH_SIZE_S1, shuffle=True)
-    model = PointNet2RegMSG(output_dim=N_LANDMARKS*3, normal_channel=False,
-                            dropout=DROPOUT_S1, sa1_radii=SA1_RADII_S1, sa2_radii=SA2_RADII_S1).to(device)
+    model = build_s1_model().to(device)
     opt   = torch.optim.Adam(model.parameters(), lr=LR_S1)
     sched = torch.optim.lr_scheduler.StepLR(opt, LR_DECAY_STEP_S1, LR_DECAY_GAMMA_S1)
     for ep in range(1, best_epoch+1):
@@ -685,7 +725,7 @@ def train_stage1_full(Xtr, Ytr, Str, best_epoch, tag):
             print(f"  ep{ep:3d}  loss={acc/max(1,len(loader)):.5f}")
     path = os.path.join(MODELS_DIR, f"joint_stage1_{tag}.pth")
     torch.save(model.state_dict(), path)
-    print(f"[保存] Stage1 → {path}")
+    print(f"[save] Stage1 -> {path}")
     return model
 
 
@@ -695,10 +735,10 @@ def train_stage1_full(Xtr, Ytr, Str, best_epoch, tag):
 
 def train_stage2_kfold(Xtr, Ytr, Str, coarse_tr, radii, sigma, tag):
     """K折CV找最优epoch，返回best_epoch"""
-    print(f"\n[Stage2 KFold] {tag}  σ={sigma}  K={K_FOLDS}  epochs={NUM_EPOCHS_S2}")
+    print(f"\n[Stage2 KFold] {tag}  sigma={sigma}  K={K_FOLDS}  epochs={NUM_EPOCHS_S2}")
     err_all = np.linalg.norm(coarse_tr - Ytr, axis=2).mean(axis=1)  # (N,)
     jitter  = max(CENTER_JITTER, float(np.percentile(err_all, 80)))
-    print(f"  jitter={jitter:.4f}  (基于Stage1误差p80)")
+    print(f"  jitter={jitter:.4f}  (Stage1 error p80)")
 
     kf = KFold(n_splits=K_FOLDS, shuffle=True, random_state=42)
     fold_best_eps = []
@@ -757,13 +797,13 @@ def train_stage2_kfold(Xtr, Ytr, Str, coarse_tr, radii, sigma, tag):
         fold_best_eps.append(best_ep)
 
     best_epoch = int(np.median(fold_best_eps))
-    print(f"\n[Stage2] 中位最优 epoch={best_epoch}  各折={fold_best_eps}")
+    print(f"\n[Stage2] best epoch (median)={best_epoch}  per-fold={fold_best_eps}")
     return best_epoch, jitter
 
 
 def train_stage2_full(Xtr, Ytr, coarse_tr, radii, sigma, jitter, best_epoch, tag):
     """全量重训 best_epoch 步"""
-    print(f"\n[Stage2] 全量重训 {best_epoch} epochs on {len(Xtr)} 样本  σ={sigma}")
+    print(f"\n[Stage2] full retrain {best_epoch} epochs on {len(Xtr)} samples  sigma={sigma}")
     ds = JointPatchDataset(Xtr, Ytr, coarse_tr, radii, jitter, mode="train")
     loader = DataLoader(ds, batch_size=BATCH_SIZE_S2, shuffle=True, collate_fn=joint_collate)
     model = JointHeatmapS2(n_landmarks=N_LANDMARKS, dropout=DROPOUT_S2,
@@ -785,7 +825,7 @@ def train_stage2_full(Xtr, Ytr, coarse_tr, radii, sigma, jitter, best_epoch, tag
             print(f"  ep{ep:3d}  loss={acc/max(1,len(loader)):.5f}")
     path = os.path.join(MODELS_DIR, f"joint_heatmap_s2_{tag}.pth")
     torch.save(model.state_dict(), path)
-    print(f"[保存] Stage2 → {path}")
+    print(f"[save] Stage2 -> {path}")
     return model
 
 
@@ -847,9 +887,9 @@ def evaluate(model_s1, model_s2, Xte, Yte, Ste, full_clouds_te, triangles_te,
 
     # ── 打印结果 ──────────────────────────────────────────────────────────────
     print(f"\n{'='*70}")
-    print(f"  评估结果  [{tag}]  测试集 N={len(Xte)}")
+    print(f"  Eval results  [{tag}]  test N={len(Xte)}")
     print(f"{'='*70}")
-    print(f"  {'地标':<12} {'粗定位':>8} {'soft-argmax':>12} {'snap-pt':>9} {'snap-mesh':>10}  (mean mm)")
+    print(f"  {'landmark':<12} {'coarse':>8} {'soft-argmax':>12} {'snap-pt':>9} {'snap-mesh':>10}  (mean mm)")
     print(f"  {'-'*55}")
     all_refined, all_snap_pt, all_snap_sf = [], [], []
     per_lm_results = {}
@@ -909,17 +949,16 @@ def run_one_seed(seed, sigma, X, Y, Scales, names, full_clouds, triangles, eval_
     Xte, Yte, Ste = X[test_idx],  Y[test_idx],  Scales[test_idx]
     full_clouds_te = [full_clouds[i] for i in test_idx]
     triangles_te   = [triangles[i]   for i in test_idx] if triangles else None
-    print(f"  训练: {len(Xtr)}  测试: {len(Ste)}")
+    print(f"  train: {len(Xtr)}  test: {len(Ste)}")
 
     s1_path = os.path.join(MODELS_DIR, f"joint_stage1_{tag}.pth")
     s2_path = os.path.join(MODELS_DIR, f"joint_heatmap_s2_{tag}.pth")
 
     if eval_only:
         if not (os.path.exists(s1_path) and os.path.exists(s2_path)):
-            print(f"[跳过] 模型不存在: {s1_path}")
+            print(f"[skip] model not found: {s1_path}")
             return None
-        model_s1 = PointNet2RegMSG(output_dim=N_LANDMARKS*3, normal_channel=False,
-                                   dropout=DROPOUT_S1, sa1_radii=SA1_RADII_S1, sa2_radii=SA2_RADII_S1).to(device)
+        model_s1 = build_s1_model().to(device)
         model_s1.load_state_dict(torch.load(s1_path, map_location=device, weights_only=False))
         model_s2 = JointHeatmapS2(n_landmarks=N_LANDMARKS, dropout=DROPOUT_S2,
                                   sa1_radii=SA1_RADII_S2).to(device)
@@ -931,7 +970,7 @@ def run_one_seed(seed, sigma, X, Y, Scales, names, full_clouds, triangles, eval_
 
         # ── GT 覆盖率（在训练集上）────────────────────────────────────────────
         coarse_tr = predict_stage1(model_s1, Xtr)
-        print_coverage(Xtr, Ytr, coarse_tr, RADII, tag=f"训练集 {tag}")
+        print_coverage(Xtr, Ytr, coarse_tr, RADII, tag=f"train {tag}")
 
         # ── Stage 2 ───────────────────────────────────────────────────────────
         best_ep_s2, jitter = train_stage2_kfold(Xtr, Ytr, Str, coarse_tr, RADII, sigma, tag)
@@ -945,17 +984,23 @@ def run_one_seed(seed, sigma, X, Y, Scales, names, full_clouds, triangles, eval_
     os.makedirs(RESULTS_DIR, exist_ok=True)
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(results, f, indent=2, ensure_ascii=False)
-    print(f"[保存] 评估结果 → {out_path}")
+    print(f"[save] eval results -> {out_path}")
     return results
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--eval-only", action="store_true")
+    ap.add_argument("--backbone", default="pn2", choices=["pn2", "pt"],
+                    help="Stage 1 backbone: pn2=PointNet++ (default), pt=Point Transformer")
     ap.add_argument("--seed",  type=int, default=None, help="指定单个seed（默认跑全部3个）")
     ap.add_argument("--sigma", type=float, default=None, help="指定sigma（默认只跑0.04，ablation另行处理）")
     ap.add_argument("--ablation-sigma", action="store_true", help="在seed=42上对σ做 ablation")
     args = ap.parse_args()
+
+    global _S1_BACKBONE
+    _S1_BACKBONE = args.backbone
+    print(f"[Config] Stage 1 backbone = {_S1_BACKBONE}")
 
     # 加载数据（只加载一次）
     X, Y, Scales, names, full_clouds, triangles = load_data()
@@ -966,16 +1011,16 @@ def main():
     # ── σ ablation (seed=42, σ ∈ {0.03, 0.04, 0.05}) ──────────────────────────
     if args.ablation_sigma:
         print("\n" + "="*70)
-        print("  σ ABLATION  (seed=42)")
+        print("  sigma ABLATION  (seed=42)")
         print("="*70)
         ablation_results = {}
         for sig in SIGMA_LIST:
             res = run_one_seed(42, sig, X, Y, Scales, names, full_clouds, triangles, eval_only=args.eval_only)
             if res:
                 ablation_results[str(sig)] = res["overall"]["soft_argmax"]["mean"]
-        print("\n── σ ablation 汇总 ──")
+        print("\n-- sigma ablation summary --")
         for sig, val in ablation_results.items():
-            print(f"  σ={sig}  soft-argmax mean={val:.3f} mm")
+            print(f"  sigma={sig}  soft-argmax mean={val:.3f} mm")
         return
 
     # ── 多seed运行（报告 mean±std）────────────────────────────────────────────
@@ -988,7 +1033,7 @@ def main():
 
     if len(all_results) > 1:
         print("\n" + "="*70)
-        print(f"  多Seed汇总  ({len(all_results)} 个 seed)")
+        print(f"  Multi-seed summary  ({len(all_results)} seeds)")
         print("="*70)
         metrics = ["soft_argmax", "snap_nearest", "snap_mesh"]
         for m in metrics:
@@ -997,7 +1042,7 @@ def main():
         print()
 
         # 各地标 mean±std
-        print(f"  {'地标':<12} {'soft mean':>10} {'±std':>6}  {'snap-sf mean':>13} {'±std':>6}")
+        print(f"  {'landmark':<12} {'soft mean':>10} {'+-std':>6}  {'snap-sf mean':>13} {'+-std':>6}")
         print("  " + "-"*50)
         for lm in LANDMARK_NAMES:
             sm_vals  = [r["per_landmark"][lm]["soft_argmax"]["mean"] for r in all_results]
@@ -1018,7 +1063,7 @@ def main():
         out = os.path.join(RESULTS_DIR, "joint_eval_multiseed_summary.json")
         with open(out, "w", encoding="utf-8") as f:
             json.dump(summary, f, indent=2, ensure_ascii=False)
-        print(f"\n[保存] 多Seed汇总 → {out}")
+        print(f"\n[save] multi-seed summary -> {out}")
 
 
 if __name__ == "__main__":
