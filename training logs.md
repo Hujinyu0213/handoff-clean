@@ -2986,7 +2986,7 @@ PT v2 以 **2.359mm** 超越 PN++ 基线（2.456mm），成为当前最优配置
 
 ---
 
-## 2026-03-01 存档：joint_eval_seed42_sigma0.05.json（当前磁盘快照）
+## 2026-03-01 存档：joint_eval_seed42_sigma0.05.json（数据增强 但是结果不好）
 
 > 本条记录直接来自 
 esults/joint_eval_seed42_sigma0.05.json，作为参考存档。
