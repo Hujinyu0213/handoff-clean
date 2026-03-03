@@ -343,24 +343,6 @@ def augment_batch(pc, lbl, dev):
     else:
         lbl_r = lbl_r + sh.squeeze(1)
     pc_r = pc_r + torch.randn(B,N,3,device=dev)*0.005
-
-    # 5. Left-right mirror flip (50% prob)
-    # X axis = left-right direction after normalization.
-    # Bilateral landmark pairs: alare_r(5)<->alare_l(6), zygion_r(7)<->zygion_l(8)
-    flip_idx = (torch.rand(B, device=dev) < 0.5).nonzero(as_tuple=True)[0]
-    if len(flip_idx) > 0:
-        pc_r[flip_idx, :, 0] = -pc_r[flip_idx, :, 0]
-        if lbl.dim() == 3:   # (B, 9, 3)
-            lbl_r[flip_idx, :, 0] = -lbl_r[flip_idx, :, 0]
-            saved_5 = lbl_r[flip_idx, 5].clone()
-            saved_7 = lbl_r[flip_idx, 7].clone()
-            lbl_r[flip_idx, 5] = lbl_r[flip_idx, 6]
-            lbl_r[flip_idx, 6] = saved_5
-            lbl_r[flip_idx, 7] = lbl_r[flip_idx, 8]
-            lbl_r[flip_idx, 8] = saved_7
-        else:                # (B, 3) single landmark
-            lbl_r[flip_idx, 0] = -lbl_r[flip_idx, 0]
-
     return pc_r.transpose(1,2), lbl_r
 
 
