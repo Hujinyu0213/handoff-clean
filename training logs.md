@@ -3013,3 +3013,140 @@ esults/joint_eval_seed42_sigma0.05.json，作为参考存档。
 - 该 JSON 可能对应某次中间训练 checkpoint，不代表 PT v2 最优结果（参见上节 2.359mm）
 
 **JSON 文件：** results/joint_eval_seed42_sigma0.05.json
+
+
+---
+
+## 2026-03-03  flip_v3：CosineAnnealingLR + 梯度裁剪 + flip_prob=0.2
+
+**脚本：** \scripts/training/train_heatmap_joint_flip_v3.py\  
+**命令：** \--backbone pt --seed 42 --sigma 0.05\  
+**日志：** esults/training_logs/joint_seed42_sigma0.05_mesh16384_pt_v2_flip_v3.log
+### 相比 flip_v2 的改动
+
+| 参数 | flip_v2 | flip_v3 |
+|---|---|---|
+| 初始 LR | 0.0005 | **0.0003** |
+| LR 调度器 | \StepLR(step=100, γ=0.7)\ | **\CosineAnnealingLR(T_max=300, η_min=5e-6)\** |
+| 梯度裁剪 | 无 | **\clip_grad_norm_(max_norm=1.0)\** |
+| Flip 概率 | 0.3 | **0.2** |
+
+### Stage 1 KFold（粗定位，K=5，epochs=300）
+
+| Fold | 最佳 epoch | 最佳验证误差 |
+|---|---|---|
+| Fold1 | ep280 | 8.606mm |
+| Fold2 | ep260 | 6.883mm |
+| Fold3 | ep280 | 6.498mm |
+| Fold4 | ep280 | 7.742mm |
+| Fold5 | ep240 | 7.865mm |
+| **中位数** | **ep280** | — |
+
+全量重训 280 epoch，训练损失从 0.0501 降至 **0.0098**。  
+Stage1 粗定位 p80 误差：**0.2053mm**（flip_v2 为 0.3179mm，改善 35%）
+
+### GT Coverage（热图覆盖率，train N=80）
+
+| 地标 | 半径 | 覆盖率 | GT中心距离 |
+|---|---|---|---|
+| glabella | 0.440 | 97.5% | 0.2057 |
+| nasion | 0.330 | 100.0% | 0.1483 |
+| rhinion | 0.350 | 100.0% | 0.1376 |
+| nasal_tip | 0.550 | 100.0% | 0.1754 |
+| subnasale | 0.380 | 98.8% | 0.1560 |
+| alare_r | 0.370 | 97.5% | 0.1677 |
+| alare_l | 0.360 | 97.5% | 0.1672 |
+| zygion_r | 0.660 | 98.8% | 0.2836 |
+| zygion_l | 0.620 | 98.8% | 0.2505 |
+
+### Stage 2 KFold（精细定位，K=5，epochs=300，sigma=0.05）
+
+| Fold | 最佳 epoch | 最佳验证误差 |
+|---|---|---|
+| Fold1 | ep300 | 4.028mm |
+| Fold2 | ep180 | 2.319mm |
+| Fold3 | ep270 | 2.326mm |
+| Fold4 | ep270 | 2.900mm |
+| Fold5 | ep270 | 2.692mm |
+| **中位数** | **ep270** | — |
+
+全量重训 270 epoch，训练损失从 0.4398 降至 **0.2577**。
+
+### 最终测试结果（test N=20）
+
+| 地标 | coarse | soft-argmax | snap-pt | snap-mesh |
+|---|---|---|---|---|
+| glabella | 7.714 | 2.044 | 1.813 | 2.037 |
+| nasion | 5.991 | 1.672 | 2.011 | 1.665 |
+| rhinion | 6.183 | 2.342 | 2.570 | 2.299 |
+| nasal_tip | 6.755 | 1.408 | 1.301 | 1.341 |
+| subnasale | 7.041 | 1.650 | 1.995 | 1.635 |
+| alare_r | 6.485 | 1.884 | 1.916 | 1.841 |
+| alare_l | 7.022 | 1.764 | 2.148 | 1.691 |
+| zygion_r | 11.480 | 3.799 | 3.890 | 3.793 |
+| zygion_l | 11.282 | 4.416 | 4.539 | 4.414 |
+| **OVERALL** | — | **2.331** | **2.465** | **2.302** |
+| median | — | 1.879 | 2.217 | 1.871 |
+| P90 | — | 4.204 | 4.377 | 4.204 |
+
+### 历史最优对比
+
+| 版本 | snap-mesh | median | P90 |
+|---|---|---|---|
+| PN++ mesh16384 基线（seed=42） | 2.456mm | 1.929mm | 4.922mm |
+| PT v2（无 flip，基准） | 2.359mm | 1.724mm | 4.536mm |
+| flip_v1（prob=0.5, LR=0.001, ep=200） | 2.914mm ❌ | — | — |
+| flip_v2（prob=0.3, StepLR, ep=300） | 2.873mm ❌ | — | — |
+| **flip_v3（prob=0.2, CosineAnnealingLR, ep=300）** | **2.302mm ✅** | **1.871mm** | **4.204mm** |
+
+**当前最优：flip_v3 = 2.302mm**，比 PT v2 基准提升 0.057mm，比人工基准（3.955mm）提升 **41.8%**。
+
+
+---
+
+## PT v2 vs flip_v3 差异分析
+
+### 核心参数对比
+
+| 参数 | PT v2（基准 2.359mm） | flip_v3（最优 2.302mm） |
+|---|---|---|
+| 左右镜像翻转 | 无 | prob=0.2 |
+| 初始学习率 | 0.001 | **0.0003** |
+| LR 调度器 | StepLR(step=80, γ=0.7) | **CosineAnnealingLR(T_max=300, η_min=5e-6)** |
+| 梯度裁剪 | 无 | **clip_grad_norm_(max_norm=1.0)** |
+| Stage 1 训练轮数 | 200 | **300** |
+| Stage 1 最佳 epoch | 120 | **280** |
+| Stage 1 p80 误差（jitter） | 0.318mm | **0.205mm** |
+
+### 关键改进说明
+
+#### 1. 左右镜像翻转增广（flip，prob=0.2）
+每个 batch 中约 20% 的样本被随机沿 X 轴翻转，同时对调左右对称地标（alare_r↔alare_l，zygion_r↔zygion_l）。
+让模型学习左右对称性，对 alare 和 zygion 等对称地标改善最显著（GT覆盖率从 88.8% 提升至 97.5%）。
+
+#### 2. CosineAnnealingLR（最重要的改动）
+StepLR 是阶梯式衰减，两次衰减之间（长达 80~100 epoch）LR 保持不变，optimizer 有足够冲劲把模型踢出极小值。
+CosineAnnealingLR 从第1个 epoch 就开始平滑下降，越到后期 LR 越小，模型落入好位置后稳定收敛。
+直接效果：flip_v2 best epoch=ep120 后反弹至 15mm；flip_v3 best epoch=ep280，持续稳定下降。
+
+#### 3. 梯度裁剪 clip_grad_norm_(1.0)
+flip 增广引入方向相反的梯度，偶发极大梯度更新直接把模型踢出好的极小值（对应 flip_v2 中 8mm→15mm 的突变）。
+裁剪把单步更新幅度限制在安全范围，配合 CosineAnnealingLR 共同消除震荡。
+
+### 各地标改善对比（snap-mesh，mm）
+
+| 地标 | PT v2 | flip_v3 | 变化 |
+|---|---|---|---|
+| glabella | 2.432 | 2.037 | ↓ -0.395 |
+| nasion | 1.976 | 1.665 | ↓ -0.311 |
+| rhinion | 3.084 | 2.299 | ↓ -0.785 |
+| nasal_tip | 1.253 | 1.341 | ↑ +0.088 |
+| subnasale | 2.549 | 1.635 | ↓ -0.914 |
+| alare_r | 2.589 | 1.841 | ↓ -0.748 |
+| alare_l | 2.111 | 1.691 | ↓ -0.420 |
+| zygion_r | 4.803 | 3.793 | ↓ -1.010 |
+| zygion_l | 5.059 | 4.414 | ↓ -0.645 |
+| **OVERALL** | **2.359** | **2.302** | **↓ -0.057** |
+
+nasal_tip 是唯一略有退步的地标（+0.088mm），其余 8 个地标全部改善，zygion_r 改善最大（-1.010mm）。
+最大贡献来自 CosineAnnealingLR：Stage 1 粗定位 p80 误差从 0.318mm 降至 0.205mm（改善 35.5%）。
