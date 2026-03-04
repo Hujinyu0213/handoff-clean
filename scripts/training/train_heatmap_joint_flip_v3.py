@@ -153,9 +153,9 @@ def build_s1_model():
 # Stage 1
 BATCH_SIZE_S1    = 8
 NUM_EPOCHS_S1    = 300      # 200->300: flip aug needs more epochs to converge
-LR_S1            = 0.0003   # 0.0005->0.0003: further reduce LR for stability (v3)
-LR_DECAY_STEP_S1 = 100      # kept for reference (not used; CosineAnnealingLR used instead)
-LR_DECAY_GAMMA_S1= 0.7      # kept for reference (not used; CosineAnnealingLR used instead)
+LR_S1            = 0.0003   # v3: further reduced for stable convergence
+LR_DECAY_STEP_S1 = 100      # kept for reference (unused; CosineAnnealingLR used)
+LR_DECAY_GAMMA_S1= 0.7      # kept for reference (unused; CosineAnnealingLR used)
 DROPOUT_S1       = 0.4
 SA1_RADII_S1     = [0.1, 0.2, 0.4]
 SA2_RADII_S1     = [0.2, 0.4, 0.8]
@@ -347,7 +347,7 @@ def augment_batch(pc, lbl, dev):
     # 5. Left-right mirror flip (prob=0.3)
     # X axis = left-right direction after normalization.
     # Bilateral landmark pairs: alare_r(5)<->alare_l(6), zygion_r(7)<->zygion_l(8)
-    flip_idx = (torch.rand(B, device=dev) < 0.2).nonzero(as_tuple=True)[0]  # 0.3->0.2 (v3)
+    flip_idx = (torch.rand(B, device=dev) < 0.2).nonzero(as_tuple=True)[0]  # v3: reduced from 0.3
     if len(flip_idx) > 0:
         pc_r[flip_idx, :, 0] = -pc_r[flip_idx, :, 0]
         if lbl.dim() == 3:   # (B, 9, 3)
@@ -672,7 +672,7 @@ def train_stage1_kfold(Xtr, Ytr, Str, tag):
             batch_size=BATCH_SIZE_S1, shuffle=True)
         model = build_s1_model().to(device)
         opt   = torch.optim.Adam(model.parameters(), lr=LR_S1)
-        sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=NUM_EPOCHS_S1, eta_min=5e-6)  # v3: cosine instead of StepLR
+        sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=NUM_EPOCHS_S1, eta_min=5e-6)  # v3
         Xv_t  = torch.from_numpy(Xv).float().to(device)
         best_val, best_ep = float("inf"), NUM_EPOCHS_S1
 
@@ -682,8 +682,9 @@ def train_stage1_kfold(Xtr, Ytr, Str, tag):
                 pc_a, lbl_a = augment_batch(pc, lbl.view(-1, N_LANDMARKS, 3), device)
                 opt.zero_grad()
                 pred = model(pc_a)
-                F.smooth_l1_loss(pred, lbl_a.view(-1, N_LANDMARKS*3).to(device)).backward()
-                torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)  # v3: gradient clipping
+                loss_kf = F.smooth_l1_loss(pred, lbl_a.view(-1, N_LANDMARKS*3).to(device))
+                loss_kf.backward()
+                torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)  # v3
                 opt.step()
             sched.step()
             if ep % 20 == 0 or ep == NUM_EPOCHS_S1:
@@ -711,7 +712,7 @@ def train_stage1_full(Xtr, Ytr, Str, best_epoch, tag):
         batch_size=BATCH_SIZE_S1, shuffle=True)
     model = build_s1_model().to(device)
     opt   = torch.optim.Adam(model.parameters(), lr=LR_S1)
-    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=best_epoch, eta_min=5e-6)  # v3: cosine instead of StepLR
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=best_epoch, eta_min=5e-6)  # v3
     for ep in range(1, best_epoch+1):
         model.train()
         acc = 0.0
@@ -721,9 +722,8 @@ def train_stage1_full(Xtr, Ytr, Str, best_epoch, tag):
             pred = model(pc_a)
             loss = F.smooth_l1_loss(pred, lbl_a.view(-1, N_LANDMARKS*3).to(device))
             loss.backward()
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)  # v3: gradient clipping
-            opt.step()
-            acc += loss.item()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)  # v3
+            opt.step(); acc += loss.item()
         sched.step()
         if ep % 20 == 0 or ep == best_epoch:
             print(f"  ep{ep:3d}  loss={acc/max(1,len(loader)):.5f}")
