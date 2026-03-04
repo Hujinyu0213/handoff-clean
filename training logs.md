@@ -3321,3 +3321,30 @@ Stage1 粗定位 p80 误差（jitter）：**0.1686mm**（100样本版为 0.2053m
 - Stage1 p80 jitter 从 0.2053 降至 **0.1686**（改善 17.9%），200样本使粗定位更准确
 - zygion_r 退步可能源于新增 HA 样本在 zygion 标注变异较大，或左右对称性在不同表情下一致性下降
 - median 显著改善（1.871→1.634mm），说明大多数样本预测更准；P90 略有回退（4.204→4.372mm），说明难例仍存在
+
+
+---
+
+## 2026-03-04 Unified Script + Stage1 Conditioning Change Log
+
+**Script:** `scripts/training/train_heatmap_joint_unified_flip_v1.py`  
+**Goal:** Merge Stage1 + Stage2 into one model flow and use Stage1 global feature as Stage2 conditioning.  
+**Command (example):** `python scripts/training/train_heatmap_joint_unified_flip_v1.py --backbone pt --seed 42 --sigma 0.04`  
+**Log (suggested):** `results/training_logs/joint_unified_seed42_sigma0.04.log`  
+**JSON (output):** `results/joint_unified_eval_seed42_sigma0.04.json`
+
+### Main Changes
+
+1. Added unified training script with single forward path: `coarse -> patch crop -> heatmap refine`.
+2. Added `Stage1WithGlobalFeature` to extract Stage1 global feature via `fc1` pre-hook (1024-D for current PT config).
+3. Added `JointHeatmapS2Conditioned` to project and concatenate `stage1_global_feat` into Stage2 per-point features.
+4. Kept three-phase training:
+   - warmup: train Stage1 only;
+   - phase2: freeze Stage1 and detach conditioning;
+   - phase3: joint fine-tune without conditioning detach.
+5. Added CLI args for ablation: `--cond-dim`, `--cond-dropout`, `--disable-conditioning`.
+
+### Notes
+
+- This entry records code changes only; metrics are not filled yet.
+- Static syntax check completed (AST passed).
