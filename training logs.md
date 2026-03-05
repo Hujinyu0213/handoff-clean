@@ -3348,3 +3348,126 @@ Stage1 粗定位 p80 误差（jitter）：**0.1686mm**（100样本版为 0.2053m
 
 - This entry records code changes only; metrics are not filled yet.
 - Static syntax check completed (AST passed).
+
+---
+
+## 2026-03-05  flip_v3 × 200 + Stage2 自适应半径（adaptive radii）
+
+**脚本：** `scripts/training/train_heatmap_joint_flip_v3.py`  
+**命令：** `--backbone pt --seed 42 --sigma 0.05`  
+**日志：** `results/training_logs/joint_seed42_sigma0.05_mesh16384_pt_v2_flip_v3_200_adaptive_radii.log`  
+**JSON：** `results/joint_eval_seed42_sigma0.05.json`
+
+### 改动说明
+
+Stage2 patch 半径由固定 hybrid 预设改为每次训练后根据 Stage1 训练集误差统计自动估算：
+
+| 参数 | 计算方式 |
+|---|---|
+| jitter_k | `max(0.05, p80(err_k))`（per-landmark） |
+| radius_k | `clamp(max(RADIUS_MIN, 1.2 × p95(err_k)), floor_k, 0.80)` |
+| floor_k | rhinion=0.35, nasal_tip=0.55, zygion_r=0.57, zygion_l=0.51（其余 0.25） |
+
+### Stage 1 KFold（K=5，epochs=300）
+
+| Fold | 最佳 epoch | 最佳验证误差 |
+|---|---|---|
+| Fold1 | ep300 | 6.063mm |
+| Fold2 | ep260 | 7.461mm |
+| Fold3 | ep160 | 6.220mm |
+| Fold4 | ep300 | 6.267mm |
+| Fold5 | ep260 | 6.618mm |
+| **中位数** | **ep260** | — |
+
+全量重训 260 epoch，训练损失从 0.03339 降至 **0.00532**。
+
+### Stage2 自适应半径（from Stage1 train-set errors）
+
+| 地标 | p80(err) | p95(err) | jitter | radius | 预设（flip_v3×200） |
+|---|---|---|---|---|---|
+| glabella | 0.2460 | 0.3215 | 0.2460 | 0.386 | 0.440 |
+| nasion | 0.1896 | 0.2241 | 0.1896 | 0.269 | 0.330 |
+| rhinion | 0.1864 | 0.2145 | 0.1864 | **0.350** ← floor | 0.350 |
+| nasal_tip | 0.2029 | 0.2505 | 0.2029 | **0.550** ← floor | 0.550 |
+| subnasale | 0.1670 | 0.2019 | 0.1670 | 0.250 | 0.380 ⚠️ |
+| alare_r | 0.1499 | 0.1862 | 0.1499 | 0.250 | 0.370 ⚠️ |
+| alare_l | 0.1803 | 0.2257 | 0.1803 | 0.271 | 0.360 ⚠️ |
+| zygion_r | 0.2507 | 0.3190 | 0.2507 | **0.570** ← floor | 0.570 |
+| zygion_l | 0.2973 | 0.3541 | 0.2973 | **0.510** ← floor | 0.510 |
+
+GT Coverage（N=160）：所有地标均 ≥ 98.8%，覆盖率正常。
+
+### Stage 2 KFold（K=5，epochs=300，sigma=0.05）
+
+| Fold | 最佳 epoch | 最佳验证误差 |
+|---|---|---|
+| Fold1 | ep180 | 2.774mm |
+| Fold2 | ep270 | 3.213mm |
+| Fold3 | ep270 | 2.571mm |
+| Fold4 | ep210 | 2.450mm |
+| Fold5 | ep180 | 2.534mm |
+| **中位数** | **ep210** | — |
+
+全量重训 210 epoch on 160 samples，训练损失从 0.40302 降至 **0.25807**。
+
+### 最终测试结果（test N=40）
+
+| 地标 | coarse | soft-argmax | snap-pt | snap-mesh |
+|---|---|---|---|---|
+| glabella | 7.571 | 2.141 | 2.249 | 2.137 |
+| nasion | 5.809 | 1.641 | 1.803 | 1.632 |
+| rhinion | 5.571 | 2.132 | 2.315 | 2.106 |
+| nasal_tip | 6.390 | 1.341 | 1.329 | 1.267 |
+| subnasale | 5.516 | 2.662 | 2.430 | 2.646 |
+| alare_r | 5.836 | 2.887 | 3.024 | 2.827 |
+| alare_l | 5.788 | 2.376 | 2.288 | 2.301 |
+| zygion_r | 9.355 | 4.126 | 4.130 | 4.109 |
+| zygion_l | 10.471 | 3.782 | 3.837 | 3.760 |
+| **OVERALL** | — | **2.565** | **2.601** | **2.532** |
+| median | — | 1.982 | 2.212 | 1.966 |
+| P90 | — | 4.774 | 5.053 | 4.795 |
+
+### 与 flip_v3×200（预设半径）逐地标对比（snap-mesh，mm）
+
+| 地标 | flip_v3×200 预设 | adaptive radii | 变化 | 半径变化 |
+|---|---:|---:|---|---|
+| glabella | 1.922 | 2.137 | ↑ +0.215 | 0.440 → 0.386 |
+| nasion | 1.416 | 1.632 | ↑ +0.216 | 0.330 → 0.269 |
+| rhinion | 2.409 | 2.106 | ↓ **-0.303** ✅ | 0.350 → 0.350（不变） |
+| nasal_tip | 1.189 | 1.267 | ↑ +0.078 | 0.550 → 0.550（不变） |
+| subnasale | **1.183** | **2.646** | ↑ **+1.463** ❌ | 0.380 → 0.250 |
+| alare_r | 2.023 | 2.827 | ↑ **+0.804** ❌ | 0.370 → 0.250 |
+| alare_l | 1.745 | 2.301 | ↑ +0.556 ❌ | 0.360 → 0.271 |
+| zygion_r | 4.394 | 4.109 | ↓ **-0.285** ✅ | 0.570（不变） |
+| zygion_l | 4.031 | 3.760 | ↓ **-0.271** ✅ | 0.510（不变） |
+| **OVERALL** | **2.257** | **2.532** | ↑ **+0.275** ❌ | — |
+| median | 1.634 | 1.966 | ↑ +0.332 | — |
+| P90 | 4.372 | 4.795 | ↑ +0.423 | — |
+
+### 历史对比
+
+| 版本 | 数据 | snap-mesh | median | P90 |
+|---|---|---:|---:|---:|
+| flip_v3（prob=0.2） | N=100 | 2.302mm | 1.871mm | 4.204mm |
+| **flip_v3 × 200（预设半径）** | **N=200** | **2.257mm ✅** | **1.634mm** | **4.372mm** |
+| flip_v3 × 200 + adaptive radii | N=200 | 2.532mm ❌ | 1.966mm | 4.795mm |
+
+### ⚠️ 主要发现：自适应半径对中面部地标低估严重
+
+**自适应策略失效的原因：**
+
+1. **subnasale、alare** 的 Stage1 误差本身已经很小（p95 ≈ 0.18–0.20）。`1.2 × p95` ≈ 0.22–0.24，由此计算的 radius 仅为 0.25（下限值），远小于 hand-tuned 预设（0.36–0.38）。
+2. **半径不仅决定误差容忍范围，也决定 patch 的几何上下文**。对 subnasale/alare 这类位于曲面过渡区域的地标，过小的 patch 缺乏足够的形状上下文，导致 Stage2 无法准确区分 soft-argmax 目标的方向。
+3. **floor 约束生效的地标（rhinion, nasal_tip, zygion）反而全部改善**，正是因为 floor 阻止了半径进一步压缩。
+
+**修复方向：**
+
+| 地标 | 当前 floor | 建议 floor |
+|---|---|---|
+| subnasale | 0.25 | **0.38** |
+| alare_r | 0.25 | **0.37** |
+| alare_l | 0.25 | **0.36** |
+| glabella | 0.25 | **0.38** |
+| nasion | 0.25 | **0.30** |
+
+即：将 floor 充分贴近已知最优 hybrid 预设，只允许统计方法在此基础上**向上**扩张（大误差地标扩大 patch），不允许向下收缩优化过的手动分配。

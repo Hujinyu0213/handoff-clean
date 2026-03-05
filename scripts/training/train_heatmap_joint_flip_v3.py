@@ -101,20 +101,15 @@ LANDMARK_NAMES = [
 ]
 N_LANDMARKS = len(LANDMARK_NAMES)
 
-# Hybrid radius（归一化单位，来自 2026-02-17 实验）
-# 实际约 12~21 mm（scale≈37.5mm × radius_norm）
-HYBRID_RADII = {
-    "glabella":  0.44,   # enlarged: 0.37->0.44 to fix PT coverage 92.5%->~99%
-    "nasion":    0.33,
-    "rhinion":   0.35,
+# Stage2 adaptive radius lower-bound（来自 2026-02-17 最优策略：Adaptive + Hybrid insight）
+RADIUS_MIN_DEFAULT = 0.25
+RADIUS_MIN_BY_LM = {
+    "rhinion": 0.35,
     "nasal_tip": 0.55,
-    "subnasale": 0.38,
-    "alare_r":   0.37,
-    "alare_l":   0.36,
-    "zygion_r":  0.66,   # enlarged: 0.57->0.66 for better zygion coverage
-    "zygion_l":  0.62,   # enlarged: 0.51->0.62 for better zygion coverage
+    "zygion_r": 0.57,
+    "zygion_l": 0.51,
 }
-RADII = [HYBRID_RADII[lm] for lm in LANDMARK_NAMES]
+RADIUS_MAX = 0.80
 
 # ── 超参数 ────────────────────────────────────────────────────────────────────
 MAX_POINTS   = 16384   # 从三角网格均匀重采样（方案A）
@@ -624,8 +619,12 @@ class JointPatchDataset(Dataset):
             gt  = gt_all[k]; ctr = ctr_all[k]
             use_gt = (self.mode == "train") and (np.random.rand() < self.mix_prob)
             center = gt if use_gt else ctr
-            if self.mode == "train" and self.jitter_std > 0:
-                center = center + np.random.normal(0, self.jitter_std, 3).astype(np.float32)
+            if isinstance(self.jitter_std, (list, tuple, np.ndarray)):
+                jitter_k = float(self.jitter_std[k])
+            else:
+                jitter_k = float(self.jitter_std)
+            if self.mode == "train" and jitter_k > 0:
+                center = center + np.random.normal(0, jitter_k, 3).astype(np.float32)
             dists  = np.linalg.norm(pc - center, axis=1)
             inside = np.where(dists < r)[0]
             if inside.size == 0:
@@ -656,6 +655,33 @@ def predict_stage1(model_s1, X):
             pred  = model_s1(batch).cpu().numpy()  # (B, 27)
             out.append(pred.reshape(-1, N_LANDMARKS, 3))
     return np.concatenate(out, axis=0)  # (N, 9, 3)
+
+
+def estimate_stage2_patch_params(coarse, gt, tag=""):
+    """基于 Stage1 误差自适应估计 Stage2 的每地标 radius / jitter。
+
+    采用历史最优可泛化策略：
+      - jitter_k = max(0.05, p80(err_k))
+      - radius_k = clamp(max(0.25, p95(err_k)*1.2), min_by_landmark[k], RADIUS_MAX)
+    """
+    err = np.linalg.norm(coarse - gt, axis=2)  # (N, 9), normalized
+    p80 = np.percentile(err, 80, axis=0)
+    p95 = np.percentile(err, 95, axis=0)
+
+    jitter = np.maximum(CENTER_JITTER, p80).astype(np.float32)
+    radii = []
+    for k, lm in enumerate(LANDMARK_NAMES):
+        base_r = max(RADIUS_MIN_DEFAULT, float(p95[k]) * 1.2)
+        min_r = RADIUS_MIN_BY_LM.get(lm, RADIUS_MIN_DEFAULT)
+        r = min(max(base_r, min_r), RADIUS_MAX)
+        radii.append(float(r))
+
+    print(f"\n[Stage2 adaptive patch params] {tag}".rstrip())
+    print(f"  {'landmark':<12} {'p80(err)':>9} {'p95(err)':>9} {'jitter':>9} {'radius':>9}")
+    print("  " + "-" * 54)
+    for k, lm in enumerate(LANDMARK_NAMES):
+        print(f"  {lm:<12} {p80[k]:>9.4f} {p95[k]:>9.4f} {jitter[k]:>9.4f} {radii[k]:>9.4f}")
+    return radii, jitter.tolist()
 
 
 def train_stage1_kfold(Xtr, Ytr, Str, tag):
@@ -737,12 +763,10 @@ def train_stage1_full(Xtr, Ytr, Str, best_epoch, tag):
 # Stage 2
 # ══════════════════════════════════════════════════════════════════════════════
 
-def train_stage2_kfold(Xtr, Ytr, Str, coarse_tr, radii, sigma, tag):
+def train_stage2_kfold(Xtr, Ytr, Str, coarse_tr, radii, sigma, jitter, tag):
     """K折CV找最优epoch，返回best_epoch"""
     print(f"\n[Stage2 KFold] {tag}  sigma={sigma}  K={K_FOLDS}  epochs={NUM_EPOCHS_S2}")
-    err_all = np.linalg.norm(coarse_tr - Ytr, axis=2).mean(axis=1)  # (N,)
-    jitter  = max(CENTER_JITTER, float(np.percentile(err_all, 80)))
-    print(f"  jitter={jitter:.4f}  (Stage1 error p80)")
+    print(f"  jitter(mean)={float(np.mean(jitter)):.4f}  (per-landmark p80)")
 
     kf = KFold(n_splits=K_FOLDS, shuffle=True, random_state=42)
     fold_best_eps = []
@@ -802,7 +826,7 @@ def train_stage2_kfold(Xtr, Ytr, Str, coarse_tr, radii, sigma, tag):
 
     best_epoch = int(np.median(fold_best_eps))
     print(f"\n[Stage2] best epoch (median)={best_epoch}  per-fold={fold_best_eps}")
-    return best_epoch, jitter
+    return best_epoch
 
 
 def train_stage2_full(Xtr, Ytr, coarse_tr, radii, sigma, jitter, best_epoch, tag):
@@ -967,6 +991,8 @@ def run_one_seed(seed, sigma, X, Y, Scales, names, full_clouds, triangles, eval_
         model_s2 = JointHeatmapS2(n_landmarks=N_LANDMARKS, dropout=DROPOUT_S2,
                                   sa1_radii=SA1_RADII_S2).to(device)
         model_s2.load_state_dict(torch.load(s2_path, map_location=device, weights_only=False))
+        coarse_tr = predict_stage1(model_s1, Xtr)
+        radii_s2, jitter_s2 = estimate_stage2_patch_params(coarse_tr, Ytr, tag=f"train {tag} [eval-only]")
     else:
         # ── Stage 1 ───────────────────────────────────────────────────────────
         best_ep_s1 = train_stage1_kfold(Xtr, Ytr, Str, tag)
@@ -974,15 +1000,21 @@ def run_one_seed(seed, sigma, X, Y, Scales, names, full_clouds, triangles, eval_
 
         # ── GT 覆盖率（在训练集上）────────────────────────────────────────────
         coarse_tr = predict_stage1(model_s1, Xtr)
-        print_coverage(Xtr, Ytr, coarse_tr, RADII, tag=f"train {tag}")
+        radii_s2, jitter_s2 = estimate_stage2_patch_params(coarse_tr, Ytr, tag=f"train {tag}")
+        print_coverage(Xtr, Ytr, coarse_tr, radii_s2, tag=f"train {tag}")
 
         # ── Stage 2 ───────────────────────────────────────────────────────────
-        best_ep_s2, jitter = train_stage2_kfold(Xtr, Ytr, Str, coarse_tr, RADII, sigma, tag)
-        model_s2 = train_stage2_full(Xtr, Ytr, coarse_tr, RADII, sigma, jitter, best_ep_s2, tag)
+        best_ep_s2 = train_stage2_kfold(Xtr, Ytr, Str, coarse_tr, radii_s2, sigma, jitter_s2, tag)
+        model_s2 = train_stage2_full(Xtr, Ytr, coarse_tr, radii_s2, sigma, jitter_s2, best_ep_s2, tag)
 
     # ── 测试集评估 ─────────────────────────────────────────────────────────────
     results = evaluate(model_s1, model_s2, Xte, Yte, Ste, full_clouds_te, triangles_te,
-                       RADII, tag, eval_seed=seed)
+                       radii_s2, tag, eval_seed=seed)
+    results["stage2_patch_params"] = {
+        "mode": "adaptive_p95x1.2_with_hybrid_floor",
+        "radius": {lm: float(radii_s2[k]) for k, lm in enumerate(LANDMARK_NAMES)},
+        "jitter": {lm: float(jitter_s2[k]) for k, lm in enumerate(LANDMARK_NAMES)},
+    }
     results["seed"] = seed; results["sigma"] = sigma
     out_path = os.path.join(RESULTS_DIR, f"joint_eval_{tag}.json")
     os.makedirs(RESULTS_DIR, exist_ok=True)
