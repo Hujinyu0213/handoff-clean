@@ -3471,3 +3471,140 @@ GT Coverage（N=160）：所有地标均 ≥ 98.8%，覆盖率正常。
 | nasion | 0.25 | **0.30** |
 
 即：将 floor 充分贴近已知最优 hybrid 预设，只允许统计方法在此基础上**向上**扩张（大误差地标扩大 patch），不允许向下收缩优化过的手动分配。
+
+
+---
+
+## 2026-03-06  flip_v3 x 200 + Stage2 自适应半径 + 保护性 floor（adaptive_floor）
+
+**脚本：** `scripts/training/train_heatmap_joint_flip_v3_adaptive_floor.py`
+**命令：** `--backbone pt --seed 42 --sigma 0.05`
+**日志：** `results/training_logs/joint_seed42_sigma0.05_mesh16384_pt_v3_adaptive_floor.log`
+**JSON：** `results/joint_eval_seed42_sigma0.05.json`
+
+### 改动说明
+
+在上一次（adaptive radii，无 floor 保护）失败的基础上，为 **9 个地标各自设置保护性最小半径**（贴近已知最优 hybrid 预设），自适应公式仅允许在 floor 基础上向上扩张，不允许收缩：
+
+| 参数 | 计算方式 |
+|---|---|
+| jitter_k | max(0.05, p80(err_k)) （per-landmark） |
+| radius_k | clamp(max(RADIUS_MIN, 1.2 x p95(err_k)), RADIUS_MIN_BY_LM[lm], 0.80) |
+| floor（各地标） | glabella=0.38, nasion=0.30, rhinion=0.35, nasal_tip=0.55, subnasale=0.38, alare_r=0.37, alare_l=0.36, zygion_r=0.57, zygion_l=0.51 |
+
+本次同步新增评估功能：**std 输出**（每个统计量均含标准差）和 **Top-K 异常样本表**（默认输出 10 个，可通过 `--outlier-topk` 设置）。
+
+### Stage 1 KFold（K=5，epochs=300）
+
+| Fold | 最佳 epoch | 最佳验证误差 |
+|---|---|---|
+| Fold1 | ep300 | 6.488mm |
+| Fold2 | ep300 | 6.849mm |
+| Fold3 | ep280 | 6.294mm |
+| Fold4 | ep220 | 5.635mm |
+| Fold5 | ep280 | 6.246mm |
+| **中位数** | **ep280** | — |
+
+全量重训 280 epoch，训练损失从 0.03303 降至 **0.00588**。
+
+### Stage2 自适应半径（全部命中保护性 floor）
+
+| 地标 | p80(err) | p95(err) | jitter | floor | radius（最终） |
+|---|---|---|---|---|---|
+| glabella | 0.2108 | 0.2904 | 0.2108 | 0.380 | **0.380** ← floor |
+| nasion | 0.1573 | 0.1871 | 0.1573 | 0.300 | **0.300** ← floor |
+| rhinion | 0.1451 | 0.1833 | 0.1451 | 0.350 | **0.350** ← floor |
+| nasal_tip | 0.1777 | 0.2056 | 0.1777 | 0.550 | **0.550** ← floor |
+| subnasale | 0.1638 | 0.1933 | 0.1638 | 0.380 | **0.380** ← floor |
+| alare_r | 0.1654 | 0.2008 | 0.1654 | 0.370 | **0.370** ← floor |
+| alare_l | 0.1502 | 0.1959 | 0.1502 | 0.360 | **0.360** ← floor |
+| zygion_r | 0.2454 | 0.3033 | 0.2454 | 0.570 | **0.570** ← floor |
+| zygion_l | 0.2599 | 0.3180 | 0.2599 | 0.510 | **0.510** ← floor |
+
+GT Coverage（N=160）：所有地标均 ≥ 98.8%，覆盖率正常。
+
+> **关键观察**：本次 9 个地标全部命中 floor（1.2 × p95 < floor 对所有地标成立），自适应公式在此训练中等效于固定使用 floor 值，即与 flip_v3×200 预设略有出入但数值相近。
+
+### Stage 2 KFold（K=5，epochs=300，sigma=0.05）
+
+| Fold | 最佳 epoch | 最佳验证误差 |
+|---|---|---|
+| Fold1 | ep180 | 2.447mm |
+| Fold2 | ep210 | 2.989mm |
+| Fold3 | ep210 | 2.289mm |
+| Fold4 | ep180 | 2.136mm |
+| Fold5 | ep180 | 2.229mm |
+| **中位数** | **ep180** | — |
+
+全量重训 180 epoch on 160 samples，训练损失从 0.37205 降至 **0.25291**。
+
+### 最终测试结果（test N=40）
+
+| 地标 | coarse | soft-argmax | snap-pt | snap-mesh |
+|---|---|---|---|---|
+| glabella | 7.184 | 2.252 | 2.616 | 2.249 |
+| nasion | 5.116 | 1.722 | 1.875 | 1.717 |
+| rhinion | 4.615 | 2.336 | 2.400 | 2.302 |
+| nasal_tip | 5.745 | 1.251 | 1.265 | 1.181 |
+| subnasale | 5.402 | 1.353 | 1.678 | 1.335 |
+| alare_r | 6.094 | 2.103 | 2.066 | 2.025 |
+| alare_l | 5.008 | 1.616 | 1.484 | 1.499 |
+| zygion_r | 9.278 | 3.823 | 3.887 | 3.809 |
+| zygion_l | 9.523 | 4.243 | 4.268 | 4.234 |
+| **OVERALL** | — | **2.300** | **2.393** | **2.261** |
+| std | — | 2.027 | 2.122 | 2.063 |
+| median | — | 1.694 | 2.106 | 1.662 |
+| P90 | — | 4.209 | 4.541 | 4.196 |
+
+### Top-12 异常样本（snap-mesh 均值排序）
+
+| 排名 | 样本 | snap-mesh | soft-argmax | coarse |
+|---|---|---|---|---|
+| 1 | F048_NE00WH_F3D_THIBAULT_HA | 4.675 | 4.684 | 7.661 |
+| 2 | M036_NE00WH_F3D_THIBAULT | 3.849 | 3.868 | 3.748 |
+| 3 | M024_NE00WH_F3D_THIBAULT | 3.368 | 3.379 | 8.239 |
+| 4 | M021_NE00WH_F3D_THIBAULT | 3.143 | 3.186 | 3.528 |
+| 5 | F042_NE00WH_F3D_THIBAULT | 2.965 | 3.044 | 7.047 |
+| 6 | F009_NE00WH_F3D_THIBAULT | 2.924 | 2.947 | 5.960 |
+| 7 | M020_NE00WH_F3D_THIBAULT | 2.882 | 2.905 | 4.614 |
+| 8 | M011_NE00WH_F3D_THIBAULT | 2.777 | 2.802 | 5.804 |
+| 9 | F035_NE00WH_F3D_THIBAULT | 2.740 | 2.774 | 5.717 |
+| 10 | F016_NE00WH_F3D_THIBAULT | 2.686 | 2.715 | 5.340 |
+| 11 | M032_NE00WH_F3D_THIBAULT | 2.653 | 2.666 | 6.428 |
+| 12 | F053_NE00WH_F3D_THIBAULT | 2.501 | 2.536 | 8.811 |
+
+### 三版本逐地标对比（snap-mesh，mm）
+
+| 地标 | flip_v3x200 预设 | adaptive（无 floor） | **adaptive_floor** | 变化（vs 预设） |
+|---|---:|---:|---:|---|
+| glabella | 1.922 | 2.137 | 2.249 | ↑ +0.327 |
+| nasion | 1.416 | 1.632 | 1.717 | ↑ +0.301 |
+| rhinion | 2.409 | 2.106 | 2.302 | ↓ -0.107 ✅ |
+| nasal_tip | 1.189 | 1.267 | 1.181 | ↓ -0.008 ✅ |
+| subnasale | 1.183 | 2.646 | 1.335 | ↑ +0.152（已大幅恢复） |
+| alare_r | 2.023 | 2.827 | 2.025 | ≈ 持平 ✅ |
+| alare_l | 1.745 | 2.301 | 1.499 | ↓ -0.246 ✅ |
+| zygion_r | 4.394 | 4.109 | 3.809 | ↓ **-0.585** ✅ |
+| zygion_l | 4.031 | 3.760 | 4.234 | ↑ +0.203 |
+| **OVERALL** | **2.257** | **2.532** | **2.261** | **≈ 持平（+0.004）** |
+| median | 1.634 | 1.966 | 1.662 | ↑ +0.028 |
+| P90 | 4.372 | 4.795 | 4.196 | ↓ **-0.176** ✅ |
+
+### 历史对比
+
+| 版本 | 数据 | snap-mesh | median | P90 |
+|---|---|---:|---:|---:|
+| flip_v3（prob=0.2） | N=100 | 2.302mm | 1.871mm | 4.204mm |
+| flip_v3 x 200（预设半径） | N=200 | 2.257mm ✅ | 1.634mm | 4.372mm |
+| flip_v3 x 200 + adaptive radii（无 floor） | N=200 | 2.532mm ❌ | 1.966mm | 4.795mm |
+| **flip_v3 x 200 + adaptive_floor** | **N=200** | **2.261mm ✅** | **1.662mm** | **4.196mm** |
+
+### 主要发现
+
+1. **保护性 floor 完全修复了 adaptive radii 的退化问题**：subnasale 从 2.646mm→1.335mm，alare_r 从 2.827mm→2.025mm，整体 2.532mm→2.261mm，与最优预设（2.257mm）差距缩小至 +0.004mm（统计上等价）。
+2. **本次 9 个地标全部命中 floor**：Stage1 误差足够小（p95 ≈ 0.19–0.32），1.2 × p95 对所有地标均低于 floor 值，自适应公式在本次训练中退化为固定使用 floor = 等价于精调后的预设。
+3. **P90 有所改善**（4.196mm vs 预设 4.372mm），说明极端样本误差有小幅收益。
+4. **zygion_r 改善显著**（3.809mm vs 预设 4.394mm，-0.585mm）。
+5. **新增评估输出正常工作**：std（snap-mesh std = 2.063mm）和 Top-12 异常样本表均已正确输出。
+6. **下一步方向**：all-floor 等价于预设验证通过；可尝试在当前 floor 基础上加入 upward-only 自适应（Stage1 误差 > floor × 0.7 时扩张 patch），以便在少数高误差地标上动态扩 patch。
+
