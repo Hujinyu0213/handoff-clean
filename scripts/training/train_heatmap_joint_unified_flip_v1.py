@@ -51,10 +51,51 @@ W_REFINED = 0.5
 COND_DIM = 128
 COND_DROPOUT = 0.1
 
+# Stage2 adaptive radius lower-bound floor (same policy as adaptive_floor script)
+RADIUS_MIN_DEFAULT = 0.25
+RADIUS_MIN_BY_LM = {
+    "glabella": 0.38,
+    "nasion": 0.30,
+    "rhinion": 0.35,
+    "nasal_tip": 0.55,
+    "subnasale": 0.38,
+    "alare_r": 0.37,
+    "alare_l": 0.36,
+    "zygion_r": 0.57,
+    "zygion_l": 0.51,
+}
+RADIUS_MAX = 0.80
+
 
 def set_requires_grad(module: nn.Module, flag: bool) -> None:
     for p in module.parameters():
         p.requires_grad = flag
+
+
+def estimate_stage2_patch_params(coarse, gt, tag=""):
+    """Estimate per-landmark Stage2 patch radius/jitter with protective floors.
+
+    - jitter_k = max(0.05, p80(err_k))
+    - radius_k = clamp(max(0.25, 1.2*p95(err_k)), floor_k, 0.80)
+    """
+    err = np.linalg.norm(coarse - gt, axis=2)  # (N, L)
+    p80 = np.percentile(err, 80, axis=0)
+    p95 = np.percentile(err, 95, axis=0)
+
+    jitter = np.maximum(base.CENTER_JITTER, p80).astype(np.float32)
+    radii = []
+    for k, lm in enumerate(LANDMARK_NAMES):
+        base_r = max(RADIUS_MIN_DEFAULT, float(p95[k]) * 1.2)
+        floor_r = RADIUS_MIN_BY_LM.get(lm, RADIUS_MIN_DEFAULT)
+        radii.append(float(min(max(base_r, floor_r), RADIUS_MAX)))
+
+    print(f"\n[Stage2 adaptive patch params] {tag}".rstrip())
+    print(f"  {'landmark':<12} {'p80(err)':>9} {'p95(err)':>9} {'jitter':>9} {'floor':>9} {'radius':>9}")
+    print("  " + "-" * 64)
+    for k, lm in enumerate(LANDMARK_NAMES):
+        floor_r = RADIUS_MIN_BY_LM.get(lm, RADIUS_MIN_DEFAULT)
+        print(f"  {lm:<12} {p80[k]:>9.4f} {p95[k]:>9.4f} {jitter[k]:>9.4f} {floor_r:>9.4f} {radii[k]:>9.4f}")
+    return radii, jitter.tolist()
 
 
 class Stage1WithGlobalFeature(nn.Module):
@@ -246,7 +287,7 @@ class UnifiedCoarseFineNet(nn.Module):
         coarse_centers: torch.Tensor,
         gt_centers: Optional[torch.Tensor],
         mix_prob: float,
-        jitter_std: float,
+        jitter_std,
     ) -> torch.Tensor:
         centers = coarse_centers
 
@@ -256,8 +297,20 @@ class UnifiedCoarseFineNet(nn.Module):
             ).unsqueeze(-1)
             centers = torch.where(use_gt, gt_centers, centers)
 
-        if jitter_std > 0 and self.training:
-            centers = centers + torch.randn_like(centers) * jitter_std
+        if self.training:
+            if np.isscalar(jitter_std):
+                jitter_value = float(jitter_std)
+                if jitter_value > 0:
+                    centers = centers + torch.randn_like(centers) * jitter_value
+            else:
+                jitter_vec = torch.as_tensor(jitter_std, dtype=centers.dtype, device=centers.device)
+                if jitter_vec.ndim == 0:
+                    jitter_value = float(jitter_vec.item())
+                    if jitter_value > 0:
+                        centers = centers + torch.randn_like(centers) * jitter_value
+                else:
+                    jitter_vec = jitter_vec.view(1, -1, 1)
+                    centers = centers + torch.randn_like(centers) * jitter_vec
 
         return centers
 
@@ -404,9 +457,10 @@ def train_phase_warmup(model, loader, epochs, lr):
 
 
 def train_phase_stage2(model, loader, epochs, lr, sigma, jitter_std, mix_prob):
+    jitter_mean = float(jitter_std) if np.isscalar(jitter_std) else float(np.mean(np.asarray(jitter_std, dtype=np.float32)))
     print(
         f"\n[Phase2] Stage2 only, epochs={epochs}, lr={lr}, "
-        f"jitter={jitter_std:.4f}, mix_prob={mix_prob:.2f}"
+        f"jitter(mean)={jitter_mean:.4f}, mix_prob={mix_prob:.2f}"
     )
     set_requires_grad(model.stage1, False)
     set_requires_grad(model.stage2, True)
@@ -459,9 +513,10 @@ def train_phase_joint(
     w_stage2,
     w_refined,
 ):
+    jitter_mean = float(jitter_std) if np.isscalar(jitter_std) else float(np.mean(np.asarray(jitter_std, dtype=np.float32)))
     print(
         f"\n[Phase3] Joint finetune, epochs={epochs}, lr={lr}, "
-        f"weights=({w_coarse:.2f},{w_stage2:.2f},{w_refined:.2f})"
+        f"weights=({w_coarse:.2f},{w_stage2:.2f},{w_refined:.2f}), jitter(mean)={jitter_mean:.4f}"
     )
     set_requires_grad(model.stage1, True)
     set_requires_grad(model.stage2, True)
@@ -615,8 +670,9 @@ def run_one_seed(seed, args, X, Y, scales, names, full_clouds, triangles):
     print(f"  train: {len(Xtr)}  test: {len(Xte)}")
 
     model_path = os.path.join(base.MODELS_DIR, f"joint_unified_{tag}.pth")
+    init_radii = [float(RADIUS_MIN_BY_LM.get(lm, RADIUS_MIN_DEFAULT)) for lm in LANDMARK_NAMES]
     model = UnifiedCoarseFineNet(
-        radii=base.RADII,
+        radii=init_radii,
         sigma=args.sigma,
         s2_dropout=base.DROPOUT_S2,
         cond_dim=args.cond_dim,
@@ -636,11 +692,11 @@ def run_one_seed(seed, args, X, Y, scales, names, full_clouds, triangles):
         train_phase_warmup(model, train_loader, epochs=args.epochs_warmup, lr=args.lr_warmup)
 
         coarse_tr, _ = predict_unified(model, Xtr, batch_size=8)
-        err_all = np.linalg.norm(coarse_tr - Ytr, axis=2).mean(axis=1)
-        jitter = max(args.jitter_min, float(np.percentile(err_all, 80)))
-        print(f"[info] jitter from stage1 p80 = {jitter:.4f}")
+        radii_s2, jitter_s2 = estimate_stage2_patch_params(coarse_tr, Ytr, tag=f"train {tag}")
+        with torch.no_grad():
+            model.radii.copy_(torch.tensor(radii_s2, dtype=model.radii.dtype, device=model.radii.device))
 
-        base.print_coverage(Xtr, Ytr, coarse_tr, base.RADII, tag=f"train {tag}")
+        base.print_coverage(Xtr, Ytr, coarse_tr, radii_s2, tag=f"train {tag}")
 
         train_phase_stage2(
             model,
@@ -648,7 +704,7 @@ def run_one_seed(seed, args, X, Y, scales, names, full_clouds, triangles):
             epochs=args.epochs_stage2,
             lr=args.lr_stage2,
             sigma=args.sigma,
-            jitter_std=jitter,
+            jitter_std=jitter_s2,
             mix_prob=args.mix_prob_stage2,
         )
 
@@ -658,7 +714,7 @@ def run_one_seed(seed, args, X, Y, scales, names, full_clouds, triangles):
             epochs=args.epochs_joint,
             lr=args.lr_joint,
             sigma=args.sigma,
-            jitter_std=jitter,
+            jitter_std=jitter_s2,
             mix_prob=args.mix_prob_joint,
             w_coarse=args.w_coarse,
             w_stage2=args.w_stage2,
@@ -672,6 +728,14 @@ def run_one_seed(seed, args, X, Y, scales, names, full_clouds, triangles):
                 "config": vars(args),
                 "seed": seed,
                 "sigma": args.sigma,
+                "stage2_patch_params": {
+                    "radii": [float(x) for x in radii_s2],
+                    "jitter": [float(x) for x in jitter_s2],
+                    "radius_floor": {
+                        lm: float(RADIUS_MIN_BY_LM.get(lm, RADIUS_MIN_DEFAULT))
+                        for lm in LANDMARK_NAMES
+                    },
+                },
             },
             model_path,
         )
