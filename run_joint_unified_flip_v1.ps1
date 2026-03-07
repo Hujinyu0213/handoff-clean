@@ -22,7 +22,7 @@ if ($PSVersionTable.PSVersion.Major -ge 7) {
 $ProjectRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $ProjectRoot
 
-$ScriptPath = 'scripts/training/train_heatmap_joint_unified_flip_v1.py'
+$ScriptPath = 'scripts/training/train_heatmap_joint_unified_flip_v1_kfold.py'
 $LogDir = 'results/training_logs'
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 
@@ -31,7 +31,7 @@ $env:PYTHONUNBUFFERED = '1'
 
 $timestamp = Get-Date -Format 'yyyyMMdd_HHmmss'
 $modeTag = if ($Mode -eq 'eval') { 'eval_only' } else { 'train' }
-$logPath = Join-Path $LogDir ("joint_unified_flip_v1_{0}_seed{1}_sigma{2}_{3}.log" -f $modeTag, $Seed, $Sigma, $timestamp)
+$logPath = Join-Path $LogDir ("joint_unified_flip_v1_kfold_{0}_seed{1}_sigma{2}_{3}.log" -f $modeTag, $Seed, $Sigma, $timestamp)
 
 $argList = @(
     '-u',
@@ -46,7 +46,7 @@ if ($Mode -eq 'eval') {
 }
 
 Write-Host "============================================================" -ForegroundColor Cyan
-Write-Host " Unified launcher" -ForegroundColor Cyan
+Write-Host " Unified launcher (KFold Stage1)" -ForegroundColor Cyan
 Write-Host " Project : $ProjectRoot"
 Write-Host " Script  : $ScriptPath"
 Write-Host " Mode    : $Mode"
