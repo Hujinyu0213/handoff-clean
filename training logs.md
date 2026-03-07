@@ -3608,3 +3608,114 @@ GT Coverage（N=160）：所有地标均 ≥ 98.8%，覆盖率正常。
 5. **新增评估输出正常工作**：std（snap-mesh std = 2.063mm）和 Top-12 异常样本表均已正确输出。
 6. **下一步方向**：all-floor 等价于预设验证通过；可尝试在当前 floor 基础上加入 upward-only 自适应（Stage1 误差 > floor × 0.7 时扩张 patch），以便在少数高误差地标上动态扩 patch。
 
+
+
+---
+
+## 2026-03-07  Unified 三阶段联合训练 v1（joint_unified_flip_v1）
+
+**脚本：** `scripts/training/train_heatmap_joint_unified_flip_v1.py`
+**命令：** `--backbone pt --seed 42 --sigma 0.05`
+**训练日志：** `results/training_logs/joint_unified_flip_v1_train_seed42_sigma0.05_20260306_220452.log`
+**评估日志：** `results/training_logs/joint_unified_flip_v1_eval_only_seed42_sigma0.05_20260307_225924.log`
+**JSON：** `results/joint_unified_eval_seed42_sigma0.05.json`
+
+### 改动说明
+
+将 Stage1 + Stage2 合并为单一 `UnifiedCoarseFineNet`，引入三阶段优化策略：
+
+| 阶段 | 内容 | epochs | LR |
+|---|---|---|---|
+| Warmup | 仅训练 Stage1（Stage2 冻结） | 120 | 3×10⁻⁴ |
+| Phase2 | 仅训练 Stage2（Stage1 冻结） | 120 | 10⁻³ |
+| Phase3 | Stage1 + Stage2 端到端联合微调 | 80 | 10⁻⁴ |
+
+与 flip_v3 系列的核心差异：**无 KFold epoch 选择**（直接训练固定轮数），Stage2 带 Stage1 全局特征 conditioning（cond_dim=128）。同时集成 adaptive_floor 自适应半径估计。
+
+### Warmup Stage1（120 epoch）训练损失
+
+| epoch | coarse_loss |
+|---|---|
+| ep20 | 0.02516 |
+| ep60 | 0.01141 |
+| ep100 | 0.00876 |
+| ep120 | 0.00887 |
+
+### Stage2 自适应 Patch 参数（Warmup 后估计）
+
+| 地标 | p80(err) | p95(err) | jitter | floor | radius（最终） |
+|---|---|---|---|---|---|
+| glabella | 0.3446 | 0.4446 | 0.3446 | 0.380 | **0.534** ↑ 超出 floor |
+| nasion | 0.2756 | 0.3480 | 0.2756 | 0.300 | **0.418** ↑ 超出 floor |
+| rhinion | 0.2356 | 0.2902 | 0.2356 | 0.350 | **0.350** ← floor |
+| nasal_tip | 0.3043 | 0.3735 | 0.3043 | 0.550 | **0.550** ← floor |
+| subnasale | 0.2737 | 0.3220 | 0.2737 | 0.380 | **0.386** ↑ 超出 floor |
+| alare_r | 0.2542 | 0.3145 | 0.2542 | 0.370 | **0.377** ↑ 超出 floor |
+| alare_l | 0.2471 | 0.3063 | 0.2471 | 0.360 | **0.368** ↑ 超出 floor |
+| zygion_r | 0.4147 | 0.5290 | 0.4147 | 0.570 | **0.635** ↑ 超出 floor |
+| zygion_l | 0.3935 | 0.4824 | 0.3935 | 0.510 | **0.579** ↑ 超出 floor |
+
+> **注**：Warmup 的 Stage1 误差远大于 KFold 全量重训（adaptive_floor），导致 glabella/nasion/zygion 半径均超出 floor，自适应扩 patch。GT Coverage 均 ≥ 97.5%。
+
+### Phase2 + Phase3 训练损失
+
+| 阶段 | epoch | loss |
+|---|---|---|
+| Phase2 (Stage2 only) | ep20 | 0.34049 |
+| Phase2 | ep120 | 0.23359 |
+| Phase3 (Joint) | ep20 | total=0.49311，coarse=0.00880，s2=0.47875，refined=0.01991 |
+| Phase3 | ep80 | total=0.45070，coarse=0.00853，s2=0.43788，refined=0.01710 |
+
+### 最终测试结果（test N=40）
+
+以训练末尾内嵌评估 / 次日 eval-only 二次评估，结果略有差异（patch 采样随机性）：
+
+| 地标 | coarse | soft-argmax | snap-pt | snap-mesh（train eval） | snap-mesh（eval-only） |
+|---|---|---|---|---|---|
+| glabella | 10.223 | 2.005 | 2.143 | 1.992 | 2.041 |
+| nasion | 7.948 | 1.240 | 1.527 | 1.233 | 1.160 |
+| rhinion | 6.481 | 2.808 | 2.868 | 2.783 | 2.948 |
+| nasal_tip | 9.131 | 1.236 | 1.330 | 1.112 | 1.068 |
+| subnasale | 7.865 | 1.484 | 1.726 | 1.466 | 1.486 |
+| alare_r | 8.395 | 2.150 | 2.013 | 2.099 | 2.125 |
+| alare_l | 7.193 | 1.985 | 2.085 | 1.929 | 1.944 |
+| zygion_r | 13.919 | 5.467 | 5.446 | 5.418 | 5.376 |
+| zygion_l | 12.886 | 4.864 | 4.746 | 4.844 | 5.016 |
+| **OVERALL** | — | **2.582** | **2.654** | **2.542** | **2.574** |
+| median | — | 1.849 | 2.128 | 1.822 | 1.832 |
+| P90 | — | 5.229 | 5.305 | 5.223 | 5.439 |
+
+### 与已有最优结果对比（snap-mesh，mm）
+
+| 地标 | flip_v3×200 预设 | adaptive_floor | **unified_v1** | unified vs 预设 |
+|---|---:|---:|---:|---|
+| glabella | 1.922 | 2.249 | 1.992 | ↑ +0.070 |
+| nasion | 1.416 | 1.717 | 1.233 | ↓ **-0.183** ✅ |
+| rhinion | 2.409 | 2.302 | 2.783 | ↑ +0.374 ❌ |
+| nasal_tip | 1.189 | 1.181 | 1.112 | ↓ **-0.077** ✅ |
+| subnasale | 1.183 | 1.335 | 1.466 | ↑ +0.283 ❌ |
+| alare_r | 2.023 | 2.025 | 2.099 | ↑ +0.076 |
+| alare_l | 1.745 | 1.499 | 1.929 | ↑ +0.184 ❌ |
+| zygion_r | 4.394 | 3.809 | 5.418 | ↑ **+1.024** ❌ |
+| zygion_l | 4.031 | 4.234 | 4.844 | ↑ **+0.813** ❌ |
+| **OVERALL** | **2.257** | **2.261** | **2.542** | ↑ **+0.285** ❌ |
+| median | 1.634 | 1.662 | 1.822 | ↑ +0.188 |
+| P90 | 4.372 | 4.196 | 5.223 | ↑ **+0.851** ❌ |
+
+### 历史对比
+
+| 版本 | 数据 | snap-mesh | median | P90 |
+|---|---|---:|---:|---:|
+| flip_v3（prob=0.2） | N=100 | 2.302mm | 1.871mm | 4.204mm |
+| flip_v3 × 200（预设半径） | N=200 | **2.257mm** ✅ | **1.634mm** | 4.372mm |
+| flip_v3 × 200 + adaptive_floor | N=200 | 2.261mm ✅ | 1.662mm | **4.196mm** |
+| **unified_flip_v1（无 KFold）** | **N=200** | **2.542mm** ❌ | **1.822mm** | **5.223mm** |
+
+### 主要发现
+
+1. **整体退化明显**：unified_v1 的 snap-mesh 2.542mm，比最优预设差 +0.285mm，比 adaptive_floor 差 +0.281mm。
+2. **根本原因：Stage1 warmup 不足，无 KFold 教导**。Warmup 120 epoch 后 coarse 误差（glabella 10.2mm，zygion_r 13.9mm）远高于 flip_v3 KFold 全量重训（glabella 7.2mm，zygion_r 9.3mm）。Stage1 越弱，Stage2 patch 中心越不准，精度上限越低。
+3. **端到端联合微调（Phase3）对 coarse 损失改善有限**（0.00880→0.00853），说明仅靠反传无法弥补 Stage1 KFold 选轮的效果。
+4. **zygion 退化最严重**：zygion_r 从 3.809mm→5.418mm（+1.609mm），P90 整体超过 5mm（vs adaptive_floor 4.196mm）。
+5. **中面部少数地标有改善**：nasion（-0.183mm）、nasal_tip（-0.077mm），可能受益于 conditioning（Stage1 全局特征注入 Stage2）。
+6. **conditioning 设计有价值，但需在更强 Stage1 基础上才能体现效果**。
