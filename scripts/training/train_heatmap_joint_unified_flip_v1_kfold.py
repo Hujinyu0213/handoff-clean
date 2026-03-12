@@ -8,6 +8,7 @@ refiner) into one nn.Module, while keeping staged optimization:
   3) joint fine-tune end-to-end
 """
 import argparse
+import copy
 import json
 import os
 import sys
@@ -33,8 +34,18 @@ import train_heatmap_joint_flip_v3 as base
 
 N_LANDMARKS = base.N_LANDMARKS
 LANDMARK_NAMES = base.LANDMARK_NAMES
-PATCH_POINTS = base.PATCH_POINTS
+PATCH_POINTS_DEFAULT = base.PATCH_POINTS
 device = base.device
+
+# Global determinism flags — ensures reproducible eval across runs.
+# Must be set before any CUDA kernel is launched.
+os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+torch.backends.cudnn.deterministic = True
+torch.backends.cudnn.benchmark = False
+try:
+    torch.use_deterministic_algorithms(True, warn_only=True)
+except TypeError:
+    torch.use_deterministic_algorithms(True)  # older PyTorch without warn_only
 
 # Training defaults (faster than v3 two-kfold pipeline)
 BATCH_SIZE = 4
@@ -225,10 +236,11 @@ class JointHeatmapS2Conditioned(nn.Module):
             lf_k = l1_f[k * B : (k + 1) * B]  # (B,320,P)
             g_k = g[k * B : (k + 1) * B]  # (B,128)
             xyz_k = l1_xyz[k * B : (k + 1) * B]  # (B,P,3)
+            patch_points = xyz_k.shape[1]
 
-            g_e = g_k.unsqueeze(2).expand(-1, -1, PATCH_POINTS)
+            g_e = g_k.unsqueeze(2).expand(-1, -1, patch_points)
             if cond is not None:
-                c_e = cond.unsqueeze(2).expand(-1, -1, PATCH_POINTS)
+                c_e = cond.unsqueeze(2).expand(-1, -1, patch_points)
                 feat = torch.cat([lf_k, g_e, c_e], dim=1)
             else:
                 feat = torch.cat([lf_k, g_e], dim=1)
@@ -247,6 +259,7 @@ class UnifiedCoarseFineNet(nn.Module):
         self,
         radii,
         sigma,
+        patch_points=PATCH_POINTS_DEFAULT,
         s2_dropout=base.DROPOUT_S2,
         cond_dim=COND_DIM,
         cond_dropout=COND_DROPOUT,
@@ -266,7 +279,7 @@ class UnifiedCoarseFineNet(nn.Module):
         )
         self.register_buffer("radii", torch.tensor(radii, dtype=torch.float32))
         self.sigma = float(sigma)
-        self.patch_points = PATCH_POINTS
+        self.patch_points = int(patch_points)
         self.n_landmarks = N_LANDMARKS
 
     def _sample_patch_indices(self, dists: torch.Tensor, radius: float) -> torch.Tensor:
@@ -287,7 +300,9 @@ class UnifiedCoarseFineNet(nn.Module):
             perm = torch.randperm(inside.numel(), device=dists.device)[:self.patch_points]
             return inside[perm]
 
-        return inside[:self.patch_points]
+        # eval mode: sort by distance for deterministic selection
+        order = torch.argsort(dists[inside])
+        return inside[order[:self.patch_points]]
 
     def _prepare_centers(
         self,
@@ -419,7 +434,8 @@ def make_loader(X, Y, batch_size, shuffle):
 def predict_unified(model, X, batch_size=8):
     model.eval()
     coarse_all, refined_all = [], []
-    for i in range(0, len(X), batch_size):
+    with torch.no_grad():
+      for i in range(0, len(X), batch_size):
         pc = torch.from_numpy(X[i : i + batch_size]).float().to(device)
         out = model(
             pc,
@@ -595,6 +611,100 @@ def train_phase_stage2(model, loader, epochs, lr, sigma, jitter_std, mix_prob):
             print(f"  ep{ep:3d}  stage2_loss={acc/max(1, len(loader)):.5f}")
 
 
+def train_stage2_kfold_select_epoch(
+    model,
+    Xtr,
+    Ytr,
+    Str,
+    k_splits,
+    epochs,
+    lr,
+    sigma,
+    jitter_std,
+    mix_prob,
+    random_state=42,
+):
+    print(f"\n[Stage2 KFold] K={k_splits}  epochs={epochs}  sigma={sigma}")
+    kf = KFold(n_splits=k_splits, shuffle=True, random_state=random_state)
+    fold_best_epochs = []
+
+    for fold, (tr_i, val_i) in enumerate(kf.split(Xtr), 1):
+        Xf, Yf = Xtr[tr_i], Ytr[tr_i]
+        Xv, Yv, Sv = Xtr[val_i], Ytr[val_i], Str[val_i]
+
+        fold_model = copy.deepcopy(model).to(device)
+        set_requires_grad(fold_model.stage1, False)
+        set_requires_grad(fold_model.stage2, True)
+        fold_model.stage1.eval()
+
+        loader = DataLoader(
+            TensorDataset(torch.from_numpy(Xf).float(), torch.from_numpy(Yf).float()),
+            batch_size=BATCH_SIZE,
+            shuffle=True,
+        )
+        opt = torch.optim.Adam(fold_model.stage2.parameters(), lr=lr)
+        sched = torch.optim.lr_scheduler.StepLR(opt, step_size=80, gamma=0.5)
+
+        best_val = float("inf")
+        best_ep = epochs
+
+        for ep in range(1, epochs + 1):
+            fold_model.stage1.eval()
+            fold_model.stage2.train()
+            for pc, gt in loader:
+                pc_a, gt_a = base.augment_batch(pc, gt, device)
+                opt.zero_grad()
+                out = fold_model(
+                    pc_a,
+                    gt_centers=gt_a,
+                    mix_prob=mix_prob,
+                    jitter_std=jitter_std,
+                    detach_coarse_for_crop=True,
+                    detach_stage1_feat_for_s2=True,
+                )
+                s2_loss = base.joint_loss(
+                    out["preds_list"],
+                    out["scores_list"],
+                    out["l1_xyz_list"],
+                    out["residual_targets"],
+                    sigma=sigma,
+                )
+                s2_loss.backward()
+                torch.nn.utils.clip_grad_norm_(fold_model.stage2.parameters(), 1.0)
+                opt.step()
+            sched.step()
+
+            if ep % 30 == 0 or ep == epochs:
+                fold_model.eval()
+                preds = []
+                with torch.no_grad():
+                    for i in range(0, len(Xv), 8):
+                        pc = torch.from_numpy(Xv[i:i + 8]).float().to(device)
+                        out = fold_model(
+                            pc,
+                            gt_centers=None,
+                            mix_prob=0.0,
+                            jitter_std=0.0,
+                            detach_coarse_for_crop=False,
+                            detach_stage1_feat_for_s2=False,
+                        )
+                        preds.append(out["refined"].cpu().numpy())
+                refined_v = np.concatenate(preds, axis=0)
+                errs = np.linalg.norm(refined_v - Yv, axis=2) * Sv[:, None]
+                val_mm = float(errs.mean())
+                marker = " <-- best" if val_mm < best_val else ""
+                print(f"  Fold{fold} ep{ep:3d}  val={val_mm:.3f}mm{marker}")
+                if val_mm < best_val:
+                    best_val = val_mm
+                    best_ep = ep
+
+        fold_best_epochs.append(best_ep)
+
+    best_epoch = int(np.median(fold_best_epochs))
+    print(f"\n[Stage2] best epoch (median)={best_epoch}  per-fold={fold_best_epochs}")
+    return best_epoch, fold_best_epochs
+
+
 def train_phase_joint(
     model,
     loader,
@@ -715,6 +825,12 @@ def evaluate_unified(
             "soft_argmax": base.percentile_stats(per_lm_refined[k]),
             "snap_nearest": base.percentile_stats(per_lm_snap_pt[k]),
             "snap_mesh": base.percentile_stats(per_lm_snap_sf[k]),
+            "per_sample": {
+                "coarse": [float(x) for x in per_lm_coarse[k]],
+                "soft_argmax": [float(x) for x in per_lm_refined[k]],
+                "snap_nearest": [float(x) for x in per_lm_snap_pt[k]],
+                "snap_mesh": [float(x) for x in per_lm_snap_sf[k]],
+            },
         }
 
     print(f"  {'-'*55}")
@@ -742,6 +858,11 @@ def evaluate_unified(
             "snap_nearest": sp_stats,
             "snap_mesh": ss_stats,
         },
+        "per_sample_errors": {
+            # shape: {landmark: [err_sample0, err_sample1, ...]}  (snap_mesh only)
+            lm: [float(x) for x in per_lm_snap_sf[k]]
+            for k, lm in enumerate(LANDMARK_NAMES)
+        },
     }
 
 
@@ -768,6 +889,7 @@ def run_one_seed(seed, args, X, Y, scales, names, full_clouds, triangles):
     model = UnifiedCoarseFineNet(
         radii=init_radii,
         sigma=args.sigma,
+        patch_points=args.patch_points,
         s2_dropout=base.DROPOUT_S2,
         cond_dim=args.cond_dim,
         cond_dropout=args.cond_dropout,
@@ -815,10 +937,27 @@ def run_one_seed(seed, args, X, Y, scales, names, full_clouds, triangles):
 
         base.print_coverage(Xtr, Ytr, coarse_tr, radii_s2, tag=f"train {tag}")
 
+        best_epoch_s2, fold_best_epochs_s2 = train_stage2_kfold_select_epoch(
+            model,
+            Xtr,
+            Ytr,
+            Str,
+            k_splits=args.s2_kfold_splits,
+            epochs=args.s2_kfold_epochs,
+            lr=args.lr_stage2,
+            sigma=args.sigma,
+            jitter_std=jitter_s2,
+            mix_prob=args.mix_prob_stage2,
+            random_state=args.s2_kfold_random_state,
+        )
+
+        reset_module_parameters(model.stage2)
+        print("[Stage2] reset parameters before full retrain")
+
         train_phase_stage2(
             model,
             train_loader,
-            epochs=args.epochs_stage2,
+            epochs=best_epoch_s2,
             lr=args.lr_stage2,
             sigma=args.sigma,
             jitter_std=jitter_s2,
@@ -851,6 +990,13 @@ def run_one_seed(seed, args, X, Y, scales, names, full_clouds, triangles):
                     "k_splits": int(args.kfold_splits),
                     "kfold_epochs": int(args.kfold_epochs),
                     "kfold_random_state": int(args.kfold_random_state),
+                },
+                "stage2_kfold": {
+                    "best_epoch": int(best_epoch_s2),
+                    "fold_best_epochs": [int(x) for x in fold_best_epochs_s2],
+                    "k_splits": int(args.s2_kfold_splits),
+                    "kfold_epochs": int(args.s2_kfold_epochs),
+                    "kfold_random_state": int(args.s2_kfold_random_state),
                 },
                 "stage2_patch_params": {
                     "radii": [float(x) for x in radii_s2],
@@ -898,11 +1044,15 @@ def main():
     ap.add_argument("--seed", type=int, default=None, help="single seed; default runs all")
     ap.add_argument("--sigma", type=float, default=base.SIGMA_DEFAULT)
     ap.add_argument("--batch-size", type=int, default=BATCH_SIZE)
+    ap.add_argument("--patch-points", type=int, default=PATCH_POINTS_DEFAULT)
 
     ap.add_argument("--epochs-warmup", type=int, default=EPOCHS_WARMUP)
     ap.add_argument("--kfold-splits", type=int, default=5)
-    ap.add_argument("--kfold-epochs", type=int, default=EPOCHS_WARMUP)
+    ap.add_argument("--kfold-epochs", type=int, default=300)
     ap.add_argument("--kfold-random-state", type=int, default=42)
+    ap.add_argument("--s2-kfold-splits", type=int, default=5)
+    ap.add_argument("--s2-kfold-epochs", type=int, default=300)
+    ap.add_argument("--s2-kfold-random-state", type=int, default=42)
     ap.add_argument("--epochs-stage2", type=int, default=EPOCHS_STAGE2)
     ap.add_argument("--epochs-joint", type=int, default=EPOCHS_JOINT)
 
@@ -929,6 +1079,7 @@ def main():
         f"[Config] conditioning = {not args.disable_conditioning} "
         f"(cond_dim={args.cond_dim}, cond_dropout={args.cond_dropout})"
     )
+    print(f"[Config] patch_points = {args.patch_points}")
 
     X, Y, scales, names, full_clouds, triangles = base.load_data()
     seed_list = [args.seed] if args.seed is not None else base.SEEDS

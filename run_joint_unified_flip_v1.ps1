@@ -7,6 +7,9 @@ param(
 
     [int]$Seed = 42,
     [double]$Sigma = 0.05,
+    [int]$PatchPoints = 512,
+    [int]$KFoldEpochs = 300,
+    [int]$S2KFoldEpochs = 300,
 
     [string]$CondaEnv = 'pointnet_gpu',
     [string]$PythonExe = 'C:\Users\mkale\anaconda3\envs\pointnet_gpu\python.exe',
@@ -38,7 +41,10 @@ $argList = @(
     $ScriptPath,
     '--backbone', $Backbone,
     '--seed', $Seed,
-    '--sigma', $Sigma
+    '--sigma', $Sigma,
+    '--patch-points', $PatchPoints,
+    '--kfold-epochs', $KFoldEpochs,
+    '--s2-kfold-epochs', $S2KFoldEpochs
 )
 
 if ($Mode -eq 'eval') {
@@ -53,6 +59,9 @@ Write-Host " Mode    : $Mode"
 Write-Host " Seed    : $Seed"
 Write-Host " Sigma   : $Sigma"
 Write-Host " Backbone: $Backbone"
+Write-Host " PatchPts: $PatchPoints"
+Write-Host " S1KFold : $KFoldEpochs"
+Write-Host " S2KFold : $S2KFoldEpochs"
 Write-Host " Log     : $logPath"
 Write-Host "============================================================" -ForegroundColor Cyan
 

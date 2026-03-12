@@ -3719,3 +3719,331 @@ GT Coverage（N=160）：所有地标均 ≥ 98.8%，覆盖率正常。
 4. **zygion 退化最严重**：zygion_r 从 3.809mm→5.418mm（+1.609mm），P90 整体超过 5mm（vs adaptive_floor 4.196mm）。
 5. **中面部少数地标有改善**：nasion（-0.183mm）、nasal_tip（-0.077mm），可能受益于 conditioning（Stage1 全局特征注入 Stage2）。
 6. **conditioning 设计有价值，但需在更强 Stage1 基础上才能体现效果**。
+
+
+---
+
+## 2026-03-08  Unified v1 + Stage1 KFold（warmup→KFold选epoch→全量重训→重置Stage2）
+
+**脚本：** `scripts/training/train_heatmap_joint_unified_flip_v1_kfold.py`
+**命令：** `--backbone pt --seed 42 --sigma 0.05`
+**日志：** `results/training_logs/joint_unified_flip_v1_kfold_train_seed42_sigma0.05_20260307_231820.log`
+**JSON：** `results/joint_unified_eval_seed42_sigma0.05.json`
+
+### 方法变更（相对 unified_v1）
+
+按新流程训练：
+1. Warmup Stage1（120 epoch）
+2. Stage1 KFold 选最优 epoch（K=5, epochs=120）
+3. Stage1 按 KFold 中位 epoch 全量重训
+4. 重置 Stage2 参数，再进行 Phase2 + Phase3
+
+### Stage1 KFold 结果
+
+| 项目 | 数值 |
+|---|---|
+| KFold配置 | K=5, epochs=120 |
+| per-fold best epoch | [120, 120, 100, 120, 80] |
+| median best epoch | **120** |
+
+### Stage1 全量重训（120 epoch）
+
+| epoch | coarse_loss |
+|---|---|
+| ep20 | 0.01038 |
+| ep40 | 0.00898 |
+| ep60 | 0.00857 |
+| ep80 | 0.00777 |
+| ep100 | 0.00706 |
+| ep120 | 0.00690 |
+
+### Stage2 自适应 patch 参数（重训后）
+
+| 地标 | p80(err) | p95(err) | jitter | floor | radius |
+|---|---|---|---|---|---|
+| glabella | 0.2975 | 0.3782 | 0.2975 | 0.3800 | 0.4538 |
+| nasion | 0.1919 | 0.2158 | 0.1919 | 0.3000 | 0.3000 |
+| rhinion | 0.1757 | 0.2085 | 0.1757 | 0.3500 | 0.3500 |
+| nasal_tip | 0.2442 | 0.2903 | 0.2442 | 0.5500 | 0.5500 |
+| subnasale | 0.2055 | 0.2619 | 0.2055 | 0.3800 | 0.3800 |
+| alare_r | 0.2071 | 0.2580 | 0.2071 | 0.3700 | 0.3700 |
+| alare_l | 0.2117 | 0.2598 | 0.2117 | 0.3600 | 0.3600 |
+| zygion_r | 0.3612 | 0.4317 | 0.3612 | 0.5700 | 0.5700 |
+| zygion_l | 0.3588 | 0.4439 | 0.3588 | 0.5100 | 0.5327 |
+
+GT coverage（N=160）：最低 98.8%，其余 99.4%~100%。
+
+### Phase2 + Phase3 训练损失
+
+| 阶段 | epoch | loss |
+|---|---|---|
+| Phase2 | ep20 | 0.33486 |
+| Phase2 | ep120 | 0.23318 |
+| Phase3 | ep20 | total=0.48679, coarse=0.00722, s2=0.47680, refined=0.01276 |
+| Phase3 | ep80 | total=0.43089, coarse=0.00685, s2=0.42141, refined=0.01213 |
+
+### 最终测试结果（test N=40）
+
+| 地标 | coarse | soft-argmax | snap-pt | snap-mesh |
+|---|---|---|---|---|
+| glabella | 8.486 | 2.227 | 2.209 | 2.216 |
+| nasion | 5.880 | 1.638 | 1.831 | 1.631 |
+| rhinion | 5.408 | 3.106 | 3.134 | 3.083 |
+| nasal_tip | 7.520 | 1.142 | 1.315 | 1.044 |
+| subnasale | 6.857 | 1.536 | 1.737 | 1.517 |
+| alare_r | 6.877 | 2.138 | 2.078 | 2.052 |
+| alare_l | 6.126 | 1.999 | 2.026 | 1.921 |
+| zygion_r | 12.285 | 4.525 | 4.497 | 4.492 |
+| zygion_l | 11.319 | 4.343 | 4.358 | 4.301 |
+| **OVERALL** | — | **2.517** | **2.576** | **2.473** |
+| median | — | 1.916 | 2.136 | 1.901 |
+| P90 | — | 5.031 | 5.353 | 4.862 |
+
+### 与前一版 unified_v1（无 KFold）对比（snap-mesh）
+
+| 指标 | unified_v1 | unified_v1_kfold | 变化 |
+|---|---:|---:|---|
+| OVERALL mean | 2.542 | 2.473 | ↓ **-0.069** |
+| median | 1.822 | 1.901 | ↑ +0.079 |
+| P90 | 5.223 | 4.862 | ↓ **-0.361** |
+
+### 与当前最优基线对比（snap-mesh）
+
+| 版本 | snap-mesh | median | P90 |
+|---|---:|---:|---:|
+| flip_v3 × 200（预设半径） | **2.257** | **1.634** | 4.372 |
+| flip_v3 × 200 + adaptive_floor | 2.261 | 1.662 | **4.196** |
+| unified_v1（无 KFold） | 2.542 | 1.822 | 5.223 |
+| **unified_v1_kfold（本次）** | **2.473** | **1.901** | **4.862** |
+
+### 结论
+
+1. Stage1 KFold 路径有效：相对 unified_v1，OVERALL 从 2.542 降到 2.473（-0.069mm），P90 从 5.223 降到 4.862（-0.361mm）。
+2. 但仍未达到 flip_v3 主线最优（2.257~2.261）。
+3. 主要短板仍在 rhinion 与 zygion（尤其 zygion_r / zygion_l）。
+4. 现阶段排序：`flip_v3×200 预设 ≈ adaptive_floor` > `unified_v1_kfold` > `unified_v1`。
+
+---
+
+## 2026-03-08 — joint_unified_flip_v1_kfold（Stage1+Stage2 均 KFold 选 epoch）
+
+### 概述
+
+在 2026-03-07 版基础上，将 Stage2 也纳入 KFold epoch 选取，同时增大 patch_points=512。  
+脚本：`scripts/training/train_heatmap_joint_unified_flip_v1_kfold.py`
+
+### 配置
+
+| 参数 | 值 |
+|---|---|
+| backbone | point_transformer (PT) |
+| conditioning | True（cond_dim=128, cond_dropout=0.1） |
+| patch_points | **512** |
+| seed | 42 |
+| sigma | 0.05 |
+| 训练集 / 测试集 | 160 / 40 |
+
+### Stage1 KFold（epochs=300）
+
+| 参数 | 值 |
+|---|---|
+| KFold配置 | K=5, epochs=300 |
+| per-fold best epoch | [180, 200, 220, 280, 120] |
+| median best epoch | **200** |
+
+### Stage1 全量重训（200 epoch）
+
+| epoch | coarse_loss |
+|---|---|
+| ep40 | 0.00928 |
+| ep80 | 0.00838 |
+| ep120 | 0.00784 |
+| ep160 | 0.00736 |
+| ep200 | 0.00705 |
+
+### Stage2 KFold（epochs=300）
+
+| 参数 | 值 |
+|---|---|
+| KFold配置 | K=5, epochs=300 |
+| per-fold best epoch | [240, 90, 180, 240, 180] |
+| median best epoch | **180** |
+
+### Phase2 + Phase3 训练损失（Stage2 全量重训）
+
+| 阶段 | epoch | loss |
+|---|---|---|
+| Phase2 | ep180 | 0.19840 |
+| Phase3 | ep80 | total=0.40857 |
+
+### 最终测试结果（test N=40）
+
+| 地标 | coarse | soft-argmax | snap-pt | snap-mesh |
+|---|---|---|---|---|
+| glabella | — | — | — | 2.486 |
+| nasion | — | — | — | 1.805 |
+| rhinion | — | — | — | 2.931 |
+| nasal_tip | — | — | — | 1.022 |
+| subnasale | — | — | — | 1.253 |
+| alare_r | — | — | — | 2.261 |
+| alare_l | — | — | — | 1.841 |
+| zygion_r | — | — | — | 5.230 |
+| zygion_l | — | — | — | 4.063 |
+| **OVERALL** | — | — | — | **2.544** |
+| median | — | — | — | 1.803 |
+| P90 | — | — | — | 5.727 |
+
+> 注：本次 eval log（20260308_093424）记录的是训练后直接评估，采用旧版 eval 代码。  
+> 该训练好的模型在 2026-03-10 以更新后的 eval 代码重新评估，结果见下节。
+
+### 结论
+
+1. Stage2 KFold 加入后，median 由 1.901 → 1.803（略有改善），但 P90 反升至 5.727。
+2. OVERALL mean 2.544mm，较 2026-03-07 版（2.473mm）略有倒退。
+3. zygion 仍是主要短板（zygion_r 5.230mm）。
+
+---
+
+## 2026-03-10 — 20260308 模型重新评估（eval-only）
+
+### 概述
+
+使用 2026-03-08 训练好的模型，以更新后的 eval 代码重新评估（日志：`joint_unified_flip_v1_kfold_eval_only_seed42_sigma0.05_20260310_054428.log`）。  
+代码同步修改：`evaluate_unified()` 新增 `per_sample` 逐样本误差保存（见下文"代码变更"节）。
+
+### 最终测试结果（test N=40，snap-mesh）
+
+| 地标 | coarse | soft-argmax | snap-pt | snap-mesh |
+|---|---|---|---|---|
+| glabella | 8.683 | 2.176 | 2.140 | 2.148 |
+| nasion | 5.706 | 1.414 | 1.597 | 1.401 |
+| rhinion | 5.414 | 2.818 | 2.784 | 2.756 |
+| nasal_tip | 7.538 | 1.141 | 1.217 | 1.058 |
+| subnasale | 6.774 | 1.234 | 1.394 | 1.210 |
+| alare_r | 6.836 | 2.348 | 2.192 | 2.252 |
+| alare_l | 6.099 | 2.129 | 2.120 | 2.052 |
+| zygion_r | 12.270 | 4.993 | 4.919 | 4.911 |
+| zygion_l | 11.292 | 3.950 | 3.814 | 3.786 |
+| **OVERALL** | **7.846** | **2.467** | **2.464** | **2.397** |
+| median | — | 1.776 | 1.796 | 1.730 |
+| P90 | — | 4.872 | 4.938 | 4.938 |
+
+### 与历史最优对比（snap-mesh）
+
+| 版本 | snap-mesh | median | P90 |
+|---|---:|---:|---:|
+| flip_v3 × 200（预设半径） | **2.257** | **1.634** | 4.372 |
+| flip_v3 × 200 + adaptive_floor | 2.261 | 1.662 | 4.196 |
+| unified_v1_kfold（20260307） | 2.473 | 1.901 | 4.862 |
+| unified_v1_kfold（20260308 re-eval） | 2.397 | 1.730 | 4.938 |
+| 人类标注基线 | 3.955 | — | — |
+
+### 代码变更
+
+`evaluate_unified()` in `scripts/training/train_heatmap_joint_unified_flip_v1_kfold.py` 新增：
+
+- `per_lm_results[lm]["per_sample"]`：包含 coarse / soft_argmax / snap_nearest / snap_mesh 四项逐样本误差数组
+- 顶层 `per_sample_errors`：每个地标的 snap_mesh 逐样本误差列表
+
+从本次起，`results/joint_unified_eval_seed42_sigma0.05.json` 包含完整逐样本数据，可直接计算精确 MSE。
+
+### 结论
+
+1. 更新后 eval 记录的 **2.397mm** 与旧 eval（2.544mm）相差 0.147mm，后经 2026-03-12 排查确认，该差异处于 GPU 非确定性波动范围（±0.09mm）与单次采样统计误差之内，**不能确认为真实性能改善**。
+2. 模型真实性能区间约为 **2.45~2.56mm**（2026-03-12 多次 eval 均值 ≈ 2.50mm）。
+3. 距 flip_v3 主线最优 2.257mm 仍有约 0.24mm 差距，P90 偏高。
+4. rhinion（2.75mm）与 zygion（4.9 / 3.8mm）仍是主要瓶颈。
+
+---
+
+## 2026-03-10 — patch_points=768 训练（未完成，已中止）
+
+### 概述
+
+在 2026-03-08 配置基础上将 patch_points 从 512 → 768，探索更大局部邻域的影响。  
+日志：`joint_unified_flip_v1_kfold_train_seed42_sigma0.05_20260310_054441.log`
+
+### 配置
+
+| 参数 | 值 |
+|---|---|
+| patch_points | **768** |
+| 其余配置 | 同 20260308 |
+
+### Stage1 KFold（已完成）
+
+| 参数 | 值 |
+|---|---|
+| KFold配置 | K=5, epochs=300 |
+| per-fold best epoch | [260, 220, 260, 200, 300] |
+| median best epoch | **260** |
+
+### Stage1 全量重训（260 epoch，已完成）
+
+| epoch | coarse_loss |
+|---|---|
+| ep260 | 0.00655 |
+
+### Stage2 KFold（中断）
+
+> **⚠️ Stage2 KFold 在 Fold2 ep90 时中断，未产出完整模型，不记录 eval 结果。**
+
+### 状态
+
+❌ **未完成**：无最终模型，无评估结果。如需续跑，从 Stage2 KFold 重启即可，Stage1 全量模型已保存。
+
+---
+
+## 2026-03-12 — eval 非确定性排查与代码修复
+
+### 问题发现
+
+对同一模型（20260308 训练权重）连续运行多次 eval，结果每次不同：
+
+| 运行 | snap-mesh | median | P90 |
+|---|---|---|---|
+| 修复前 第1次 | 2.540 | 1.896 | 5.106 |
+| 修复前 第2次 | 2.513 | 1.749 | 5.224 |
+| 修复前 第3次 | 2.624 | 1.859 | 5.348 |
+| 修复后 第1次 | 2.509 | 1.848 | 4.793 |
+| 修复后 第2次 | 2.451 | 1.753 | 4.937 |
+| 修复后 第3次 | 2.549 | 1.838 | 5.317 |
+
+波动范围：±0.087mm（修复前） → ±0.049mm（修复后）
+
+### 根本原因
+
+Point Transformer backbone 中 FPS（Farthest Point Sampling）、Ball Query、PT attention 等操作使用 **custom CUDA kernel**，其内部 `atomicAdd` 累加顺序受 GPU 线程调度影响，与 cuDNN 确定性标志无关，无法从 Python 层完全消除。
+
+### 代码修复（`train_heatmap_joint_unified_flip_v1_kfold.py`）
+
+1. **全局确定性标志**（模块加载时设定）：
+   ```python
+   os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+   torch.backends.cudnn.deterministic = True
+   torch.backends.cudnn.benchmark = False
+   torch.use_deterministic_algorithms(True, warn_only=True)
+   ```
+2. **eval patch 采样改为距离排序**（`_sample_patch_indices`，eval 模式）：
+   ```python
+   # 修改前：inside[:self.patch_points]  — 顺序依赖 nonzero 的 GPU 输出
+   # 修改后：按距离升序取最近 N 个点（确定性）
+   order = torch.argsort(dists[inside])
+   return inside[order[:self.patch_points]]
+   ```
+3. **`predict_unified` 加 `torch.no_grad()`**：避免梯度图引入额外计算路径差异。
+
+### 结论与影响
+
+| 指标 | 值 |
+|---|---|
+| GPU 非确定性波动（修复后） | ±0.049mm |
+| test N=40 统计 SEM | ≈ ±0.24mm |
+| 修复后 6次 snap-mesh 均值 | **≈ 2.50mm** |
+
+**关键推论**：
+
+1. 2026-03-10 记录的 2.397mm 与 2026-03-08 的 2.544mm 之差（0.147mm），在 GPU 噪声 + 统计误差范围内，**不代表真实提升**。
+2. 模型（20260308 训练）的可靠性能估计为 **snap-mesh ≈ 2.50mm**，置信区间约 2.45~2.56mm。
+3. 如需可靠对比，应对同一模型重复 eval ≥5 次取均值，或采用 CPU 推理消除 GPU 随机性。
+4. 现阶段模型排序：`flip_v3×200 预设(2.257) ≈ adaptive_floor(2.261)` > **`unified_v1_kfold(~2.50)`** > `unified_v1(2.542)`。
