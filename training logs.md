@@ -3759,6 +3759,13 @@ GT Coverage（N=160）：所有地标均 ≥ 98.8%，覆盖率正常。
 
 ### Stage2 自适应 patch 参数（重训后）
 
+**计算方法（`estimate_stage2_patch_params`）：**
+
+$$\text{jitter}_k = \max(0.05,\ P80(\text{err}_k))$$
+$$\text{radius}_k = \text{clamp}\!\left(\max(0.25,\ 1.2 \times P95(\text{err}_k)),\ \text{floor}_k,\ 0.80\right)$$
+
+其中 $\text{err}_k$ 为 Stage1 全量重训后在训练集上的 coarse 预测误差（归一化坐标），floor 为各地标的硬编码下限（防止 patch 太小）。
+
 | 地标 | p80(err) | p95(err) | jitter | floor | radius |
 |---|---|---|---|---|---|
 | glabella | 0.2975 | 0.3782 | 0.2975 | 0.3800 | 0.4538 |
@@ -3860,6 +3867,29 @@ GT coverage（N=160）：最低 98.8%，其余 99.4%~100%。
 | ep120 | 0.00784 |
 | ep160 | 0.00736 |
 | ep200 | 0.00705 |
+
+### Stage2 自适应 patch 参数（Stage1 全量重训后估计）
+
+**计算方法（`estimate_stage2_patch_params`）：**
+
+$$\text{jitter}_k = \max(0.05,\ P80(\text{err}_k))$$
+$$\text{radius}_k = \text{clamp}\!\left(\max(0.25,\ 1.2 \times P95(\text{err}_k)),\ \text{floor}_k,\ 0.80\right)$$
+
+其中 $\text{err}_k$ 为 Stage1 全量重训后在训练集上的 coarse 预测误差（归一化坐标）。Stage1 训练更充分（200 epoch vs 0307 的 120 epoch），P95 误差更小，所有地标的 radius 均退回 floor 值。
+
+| 地标 | p80(err) | p95(err) | jitter | floor | radius |
+|---|---|---|---|---|---|
+| glabella | 0.2569 | 0.3116 | 0.2569 | 0.3800 | **0.3800** |
+| nasion | 0.1817 | 0.2291 | 0.1817 | 0.3000 | **0.3000** |
+| rhinion | 0.1737 | 0.2082 | 0.1737 | 0.3500 | **0.3500** |
+| nasal_tip | 0.2237 | 0.2816 | 0.2237 | 0.5500 | **0.5500** |
+| subnasale | 0.2075 | 0.2502 | 0.2075 | 0.3800 | **0.3800** |
+| alare_r | 0.1914 | 0.2425 | 0.1914 | 0.3700 | **0.3700** |
+| alare_l | 0.1780 | 0.2179 | 0.1780 | 0.3600 | **0.3600** |
+| zygion_r | 0.3101 | 0.3671 | 0.3101 | 0.5700 | **0.5700** |
+| zygion_l | 0.3121 | 0.3881 | 0.3121 | 0.5100 | **0.5100** |
+
+> 所有 radius = floor（自适应公式未超过 floor），与 flip_v3 adaptive_floor 版本完全一致。
 
 ### Stage2 KFold（epochs=300）
 
