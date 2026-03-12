@@ -4077,3 +4077,22 @@ Point Transformer backbone 中 FPS（Farthest Point Sampling）、Ball Query、P
 2. 模型（20260308 训练）的可靠性能估计为 **snap-mesh ≈ 2.50mm**，置信区间约 2.45~2.56mm。
 3. 如需可靠对比，应对同一模型重复 eval ≥5 次取均值，或采用 CPU 推理消除 GPU 随机性。
 4. 现阶段模型排序：`flip_v3×200 预设(2.257) ≈ adaptive_floor(2.261)` > **`unified_v1_kfold(~2.50)`** > `unified_v1(2.542)`。
+
+### 逐地标 MSE / RMSE（snap_mesh，unified_v1_kfold seed42）
+
+> 来源：`results/joint_unified_eval_seed42_sigma0.05.json` → `per_sample_errors`（单次 eval）
+
+| Landmark | MSE (mm²) | RMSE (mm) | MAE (mm) |
+|---|---:|---:|---:|
+| glabella | 7.842 | 2.800 | 2.337 |
+| nasion | 4.083 | 2.021 | 1.688 |
+| rhinion | 17.169 | 4.144 | 3.269 |
+| nasal_tip | 2.014 | 1.419 | 1.118 |
+| subnasale | 2.625 | 1.620 | 1.318 |
+| alare_r | 15.678 | 3.959 | 2.186 |
+| alare_l | 5.837 | 2.416 | 1.897 |
+| zygion_r | 33.467 | 5.785 | 4.750 |
+| zygion_l | 25.328 | 5.033 | 4.376 |
+| **OVERALL** | **12.671** | **3.560** | **2.549** |
+
+> RMSE (3.56mm) > MAE (2.55mm)：zygion / rhinion 存在大误差离群点，拉高了均方项。
