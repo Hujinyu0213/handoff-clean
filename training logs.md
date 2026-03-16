@@ -4096,3 +4096,236 @@ Point Transformer backbone 中 FPS（Farthest Point Sampling）、Ball Query、P
 | **OVERALL** | **12.671** | **3.560** | **2.549** |
 
 > RMSE (3.56mm) > MAE (2.55mm)：zygion / rhinion 存在大误差离群点，拉高了均方项。
+
+
+---
+
+## 2026-03-15 — Cascaded PT→PN++ 端到端架构实验（train_heatmap_joint_flip_v5_cascaded.py）
+
+### 概述
+
+今日运行全新的 Cascaded v5 架构（`scripts/training/train_heatmap_joint_flip_v5_cascaded.py`），放弃 Stage1/Stage2 分阶段 patch 提取路线，改用**单次前向传播端到端回归**全部 9 个地标坐标。  
+结果文件：`results/cascaded_v5_holdout_innerkfold_summary_seed42.json`（及各 fold 的 `cascaded_v5_eval_seed42_ep400_inner{1-5}.json`）。
+
+### 架构设计
+
+- **Point Transformer**：3-stage TransitionDown + PT-attention → 全局特征 D_pt=512
+- **条件广播**：PT 全局特征 project→128，broadcast 至每个点作为 per-point 条件
+- **PointNet++ MSG**：SA1/SA2 在条件化点云上提取分层几何特征
+- **特征聚合 MLP**：cat([PT_global, PN++_hier]) → FC Head → 9 地标坐标 (B, 9, 3)
+- **训练策略**：Adam + CosineAnnealingLR，单阶段端到端，400 epochs
+- **数据集划分**：80/20 holdout；5 折内部 KFold 在训练集上训练，全部在同一 20% holdout 上评测
+- **数据增强**：旋转、缩放、平移、噪声、左右翻转
+- **损失函数**：smooth L1 坐标回归 + heatmap-KL 辅助损失（sigma=0.05）
+
+### 训练进程（5 折内部 KFold，seed=42，ep=400）
+
+| 内折 | best_epoch | snap_mesh mean (mm) | snap_mesh median (mm) | snap_mesh P90 (mm) |
+|:---:|---:|---:|---:|---:|
+| Fold 1 | 380 | 4.650 | 2.508 | 10.463 |
+| Fold 2 | 361 | 4.430 | 2.487 | 9.705 |
+| Fold 3 | 395 | 4.157 | 2.431 | 9.653 |
+| Fold 4 | 387 | 4.560 | 2.440 | 10.032 |
+| Fold 5 | 400（未触发早停） | 4.391 | 2.561 | 9.164 |
+
+> 注：4/5 折触发早停，best epoch 集中在 360\~400，说明模型需要充分长的训练。
+
+### 5 折平均结果（snap_mesh，20% holdout N=40）
+
+| 指标 | 值 |
+|---|---:|
+| Mean error (mm) | **4.437 ± 0.168** |
+| Median error（各折均值，mm） | ~2.49 |
+| P90 error（各折均值，mm） | ~9.8 |
+| RMSE (mm) | 7.288 |
+| MSE (mm²) | 53.478 |
+
+### 逐地标结果（snap_mesh，5 折平均）
+
+| 地标 | 均值 (mm) | std |
+|---|---:|---:|
+| glabella | 6.233 | 0.511 |
+| nasion | **1.594** | 0.064 |
+| rhinion | 3.673 | 0.140 |
+| nasal_tip | 2.711 | 0.105 |
+| subnasale | 2.167 | 0.151 |
+| alare_r | 4.609 | 0.686 |
+| alare_l | 2.604 | 0.602 |
+| zygion_r | 8.208 | 1.078 |
+| zygion_l | 8.139 | 0.615 |
+| **OVERALL** | **4.437** | **0.168** |
+
+### 与历史最优对比
+
+| 方法 | snap_mesh mean (mm) | median (mm) | P90 (mm) |
+|---|---:|---:|---:|
+| flip_v3 × 200（预设半径） | **2.257** | **1.634** | 4.372 |
+| flip_v3 × 200 + adaptive_floor | 2.261 | 1.662 | 4.196 |
+| unified_v1_kfold（稳定估计） | ~2.50 | ~1.80 | ~5.0 |
+| **cascaded_v5（本次）** | **4.437** | **~2.49** | **~9.8** |
+| 人类标注基线 | 3.955 | — | — |
+
+### 结果解读
+
+1. **整体表现差于所有历史主线**：mean 4.437mm 不仅远高于 flip_v3 的 2.257mm，甚至超过人类标注误差基线（3.955mm），该架构路线在测试集上整体不可用。
+2. **Median vs Mean 差距巨大（2.49 vs 4.44mm）**：误差分布高度偏斜，离群预测（zygion、glabella）拉高了均值；中位数表现实际尚可。
+3. **Zygion 极差（~8.2mm）**：两侧颧骨点误差是 flip_v3（~2.3mm）的 3.5 倍以上。全局 PT 特征无法捕捉颧骨点局部几何形态——侧向地标依赖以粗估计为锚点的局部 patch 特征，单次前向传播的全局特征不够精细。
+4. **Glabella 极差（6.2mm）**：眉间点在全局特征中缺乏定位锚点；flip_v3 的 Stage1→Stage2 通过先粗定位再 patch 精细化解决了这一问题。
+5. **Nasion 异常准确（1.59mm）**：鼻根点紧贴鼻梁中轴，全局点云对其有强约束，说明全局回归仅在"强全局依赖"的地标上有效，无法泛化至侧向地标。
+6. **高 P90（9\~10mm）**：90% 分位数误差接近 10mm，不满足临床可用条件（P90 ≤ 5\~6mm）。
+
+### 结论
+
+**Cascaded PT→PN++ 端到端架构路线显著劣于现有 Stage1/Stage2 patch 路线，不建议继续迭代。** 核心问题：全局特征丢失局部几何细节，导致侧向/非中心地标（zygion, glabella）预测完全失效。
+
+---
+
+## 2026-03-15 — 下一步改进方向评估
+
+> 基于本次 cascaded_v5 实验教训及历史结果，当前瓶颈与最优改进路径如下。
+
+### 当前状态总结
+
+| 架构路线 | 最优结果 (snap_mesh mean) | 主要瓶颈 |
+|---|---|---|
+| Stage1/Stage2 patch（flip_v3） | **2.257mm** | zygion_r/l（~2.3mm），rhinion（~1.8mm） |
+| unified_v1_kfold（patch + KFold） | ~2.50mm | zygion（~4.9mm），rhinion（~2.8mm） |
+| cascaded_v5（端到端全局） | 4.437mm | zygion（~8.2mm），glabella（~6.2mm） |
+
+**结论：flip_v3 × 200 预设半径（2.257mm）是迄今最优基准，所有改进应以此为起点。**
+
+### 推荐改进方向（优先级排序）
+
+#### 优先级 1：缩小 zygion 误差（最大瓶颈）
+
+当前 flip_v3 中 zygion_r/l ≈ 2.3mm，与中心地标（nasal_tip 0.9mm、subnasale 1.0mm）差距明显。
+
+- **增大 zygion 的 Stage2 patch 半径**：当前 adaptive radius ≈ 0.57（归一化空间），可尝试 0.65\~0.70，捕捉更大局部邻域
+- **对 zygion 分配更高训练权重**（per-landmark loss weighting）：Phase3 联合微调时给 zygion ×2.0
+- **专用 zygion 数据增强**：增加头部侧向旋转，使模型对颧骨点左右变化更鲁棒
+
+#### 优先级 2：扩大训练集 / 增强泛化
+
+- 当前 N=200（160 train + 40 test），是误差的根本限制
+- **100% on-the-fly flip**：已有 mix_prob=0.5，提升至 1.0 可有效倍增训练样本
+- **对 Stage2 高误差样本过采样**：针对 zygion patch 难例做频率加权采样
+
+#### 优先级 3：Stage2 KFold 超参数调优
+
+- 2026-03-12 训练日志显示 Stage2 val 曲线波动较大（Fold1 ep140 跳至 46mm 后回落）
+- 调低 Stage2 学习率（0.001 → 0.0005）并加大 warm-up，减少训练震荡
+- 将 Stage2 KFold epochs 从 300 增至 400，给收敛较慢的折更长时间
+
+#### 优先级 4：多折集成（Ensemble）
+
+- `models/cascaded_v5_seed42_ep400_inner{1-5}.pth` 均已保存，可对 5 模型预测取均值以降低方差、改善 P90
+- 若 flip_v3 系列有多折权重，应同步做集成实验
+
+#### 优先级 5：确认 2026-03-12 训练的完整性
+
+- `joint_unified_flip_v1_kfold_train_seed42_sigma0.05_20260312_113050.log` 在 Phase3 ep20 处截断，**Phase3 完整训练与 eval 结果缺失**
+- 需确认模型是否已完整保存，若未完成应补跑
+
+### 不推荐路线
+
+- ❌ 继续在 cascaded_v5（全局端到端）架构上迭代：架构决定了全局特征无法精确定位侧向地标，改进代价高、收益低
+- ❌ 单纯增加网络深度/参数量：当前数据量（N=200）下过拟合风险远高于欠拟合
+---
+
+## 2026-03-15 — SoftROI 软感兴趣区域级联精修架构（train_heatmap_joint_flip_v5_cascade_soft_roi.py）
+
+### 概述
+
+在同日 cascaded_v5 端到端失败基础上，引入 **可微分 Gaussian Soft-ROI 精修头**，将原有全局 heatmap 输出分支替换为 CoarseHead → SoftROI 池化 → RefineHead 的两级坐标预测管线，实现真正的单网络粗-精一体化回归。  
+结果文件：`results/cascaded_v5_holdout_innerkfold_summary_seed42.json`（覆盖同名文件），各折详细结果 `cascaded_v5_eval_seed42_ep400_inner{1-5}.json`。  
+通过 `"best_metric_name": "val_refine"` 字段可确认三份 JSON 均由本架构生成。
+
+### 架构设计（SoftROICascadedLandmarkNet）
+
+| 模块 | 说明 |
+|---|---|
+| **Point Transformer (PT)** | 3-stage TransitionDown + PT-attention → 全局特征 D_pt=512 |
+| **CoarseHead** | PT 全局特征 → MLP(256, dropout=0.3) → `(B, 9, 3)` 粗坐标 |
+| **PN++ MSG Backbone** | SA1/SA2（以 PT 全局特征投影广播为条件）→ 逐点特征 `feat1 (B, 320, M1)` |
+| **Gaussian Soft-ROI** | 以粗坐标为中心，对 SA1 点云计算 Gaussian 权重 `σ_roi=0.08`；对每地标加权池化局部特征 |
+| **RefineHead** | cat(ROI 池化特征, PT 全局特征, 粗坐标) → MLP(256, dropout=0.3) → 残差偏移 Δ(3) |
+| **最终预测** | `roi_anchor + Δ`（锚定于软 ROI 中心，避免粗估误差直接传播） |
+| **损失函数** | `total = 0.3×L_coarse + 1.0×L_refine + 0.05×L_roi`（平滑 L1；ROI-KL 辅助损失已启用） |
+| **早停监控指标** | `val_refine`（最终精修坐标误差），而非 `val_total` |
+| **训练策略** | Adam + CosineAnnealingLR，单阶段端到端，400 epochs，patience=30 |
+| **数据集划分** | 80/20 holdout；5 折内部 KFold 在训练集上训练，统一在 20% holdout 上评测 |
+
+### 训练进程（5 折内部 KFold，seed=42，ep=400）
+
+| 内折 | best_epoch | 早停 | snap_mesh mean (mm) | snap_mesh median (mm) | snap_mesh P90 (mm) |
+|:---:|---:|:---:|---:|---:|---:|
+| Fold 1 | 301 | ✓ | 2.677 | 2.059 | 5.128 |
+| Fold 2 | 124 | ✓ | 2.978 | 2.234 | 6.096 |
+| Fold 3 | 159 | ✓ | 2.606 | 1.939 | 5.148 |
+| Fold 4 | 260 | ✓ | 3.128 | 2.155 | 5.668 |
+| Fold 5 | 140 | ✓ | 2.815 | 2.006 | 5.878 |
+
+> 注：5 折全部触发早停，best epoch 分布较分散（124~301），说明各折数据分布差异较大；Fold 3 表现最优（2.606mm）。
+
+### 5 折平均结果（snap_mesh，20% holdout N=40）
+
+| 指标 | 值 |
+|---|---:|
+| **Mean error (mm)** | **2.840 ± 0.192** |
+| Median error（各折均值，mm） | ~2.08 |
+| P90 error（各折均值，mm） | ~5.58 |
+| RMSE (mm) | 3.928 |
+| MSE (mm²) | 15.655 |
+
+### 逐地标结果（snap_mesh，5 折平均，来源：summary JSON per_landmark）
+
+| 地标 | Mean (mm) | Std | 较 cascaded_v5 改善 | 较 flip_v3×200 差距 |
+|---|---:|---:|---:|---:|
+| glabella | 2.796 | 0.382 | -55.1% (↑6.23→2.80) | +1.44mm |
+| nasion | **1.642** | 0.161 | -0.0% (~持平) | +0.48mm |
+| rhinion | 2.318 | 0.258 | -36.9% (↑3.67→2.32) | +0.76mm |
+| nasal_tip | 1.680 | 0.071 | -38.0% (↑2.71→1.68) | +0.72mm |
+| subnasale | 1.746 | 0.172 | -19.4% (↑2.17→1.75) | +0.71mm |
+| alare_r | 2.836 | 0.248 | -38.5% (↑4.61→2.84) | +1.08mm |
+| alare_l | 2.505 | 0.849 | -3.8% (~持平) | +0.84mm |
+| zygion_r | 5.204 | 0.591 | -36.6% (↑8.21→5.20) | +2.90mm |
+| zygion_l | 4.838 | 0.377 | -40.5% (↑8.14→4.84) | +2.58mm |
+| **OVERALL** | **2.840** | **0.192** | **-36.0%** | **+0.58mm** |
+
+### 与历史结果对比
+
+| 方法 | snap_mesh mean (mm) | snap_mesh median (mm) | P90 (mm) | zygion_r (mm) | zygion_l (mm) |
+|---|---:|---:|---:|---:|---:|
+| flip_v3 × 200（预设半径） | **2.257** | **1.634** | **4.372** | **~2.3** | **~2.3** |
+| flip_v3 × 200 + adaptive_floor | 2.261 | 1.662 | 4.196 | — | — |
+| unified_v1_kfold（稳定估计） | ~2.50 | ~1.80 | ~5.0 | — | — |
+| **SoftROI cascade（本次）** | **2.840** | **~2.08** | **~5.58** | **5.204** | **4.838** |
+| cascaded_v5 旧架构（全局端到端） | 4.437 | ~2.49 | ~9.8 | 8.208 | 8.139 |
+| 人类标注基线 | 3.955 | — | — | — | — |
+
+### 结果解读
+
+1. **相比旧 cascaded_v5 架构大幅改善（4.437→2.840mm，-36%）**：SoftROI 精修头有效弥补了全局特征定位不精确的缺陷。CoarseHead 提供锚点坐标，RefineHead 通过局部 ROI 池化做残差修正，避免了"粗误差直接输出"问题。
+
+2. **P90 从 9.8mm 降至 5.58mm，离群预测大幅收敛**：极端失效情况（zygion >10mm 误差）明显减少。但 P90 仍高于 flip_v3×200 的 4.37mm，说明仍有约 10% 样本预测不稳定。
+
+3. **Zygion 依然是主要瓶颈（5.0~5.2mm）**：软 ROI 有效将 zygion 从 ~8.2mm 降至 ~5.1mm，但距 flip_v3 的 ~2.3mm 仍差约 2.8mm。根本原因：颧骨点在全局点云中特征模糊，CoarseHead 初始定位本身已偏离较多，使软 ROI 窗口覆盖不准确，进而影响 RefineHead。
+
+4. **Glabella 从 6.2mm 降至 2.8mm（-55%）**：表现改善最显著，说明 PT→CoarseHead 全局回归对眉间点定位效果可接受，SoftROI 后续修正有效。
+
+5. **Median (~2.08mm) 接近 flip_v3 (~1.63mm)**：中位数表现是本架构最大亮点——在中等难度样本上精度接近历史最优，说明架构设计合理；高 P90 来自特定难例（侧向 zygion 初始定位大偏差后 ROI 窗口跑偏）。
+
+6. **各折 best_epoch 差异大（124~301）**：早停监控由 `val_total` 改为 `val_refine` 后，模型选取更准确地反映最终坐标精度；但折间差异暗示训练稳定性有待提升（建议增大 patience 或换用 plateau scheduler）。
+
+7. **Fold 4 表现明显差于其他折（3.128mm）**：alare_l（4.19mm）严重拖低折均值，怀疑该折的 alare_l 训练样本分布偏差或该地标的软 ROI 窗口对称性处理不足。
+
+### 结论
+
+**SoftROI 精修架构相比原始 cascaded_v5 全局端到端有决定性优势（-36%、P90 减半），且首次在单网络框架下逼近 Stage1/Stage2 patch 路线的中位数精度水平。**  
+当前距最优基准 flip_v3×200（2.257mm）仍有约 0.58mm 差距，核心瓶颈集中于 zygion 定位。
+
+**建议后续方向：**
+- 本次已使用 `--lambda-roi 0.05`；可对比 `--lambda-roi 0`（消融）或尝试更高值（0.1~0.2），量化 ROI-KL 辅助损失的实际贡献
+- 增大 `--patience`（30→50）或引入 ReduceLROnPlateau，减少 Fold 2/5 在 ep124/140 的过早收敛
+- 对 zygion 施加更高 coarse loss 权重（e.g. `--zygion-coarse-weight 2.0`）以改善初始定位锚点
+- 探索 `sigma_roi` 自适应（per-landmark）或与 flip_v3 的 Stage2 explicit patch 结合（两步式 coarse→patch→refine）
