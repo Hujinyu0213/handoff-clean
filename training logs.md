@@ -4329,3 +4329,95 @@ Point Transformer backbone 中 FPS（Farthest Point Sampling）、Ball Query、P
 - 增大 `--patience`（30→50）或引入 ReduceLROnPlateau，减少 Fold 2/5 在 ep124/140 的过早收敛
 - 对 zygion 施加更高 coarse loss 权重（e.g. `--zygion-coarse-weight 2.0`）以改善初始定位锚点
 - 探索 `sigma_roi` 自适应（per-landmark）或与 flip_v3 的 Stage2 explicit patch 结合（两步式 coarse→patch→refine）
+
+---
+
+## 2026-03-16 — Zygion-Focused Cascaded 架构实验（train_heatmap_joint_flip_v5_cascaded_zygion_focus.py）
+
+### 概述
+
+在 cascaded_v5 端到端架构基础上，针对最大误差瓶颈（zygion ~8.2mm）实施**6项专项训练侧改进**，构成 `ZygionFocusedCascadedLandmarkNet`。参数量保持 1.96M 不变，仅改 PN++ 半径配置及训练策略。  
+运行命令：`python scripts/training/train_heatmap_joint_flip_v5_cascaded_zygion_focus.py --seed 42 --train-kfolds 5 --epochs 400 --patience 100 --sigma 0.04 --lambda-h 0.5`  
+结果文件：`results/cascaded_v5_zygion_focus_holdout_innerkfold_summary_seed42.json`
+
+**注**：首次运行因 `.expand()` 缺少 `.contiguous()` 触发 CUDA `group_points` 断言失败；修复后正常运行。
+
+### 架构设计（ZygionFocusedCascadedLandmarkNet）
+
+| 改动 | 说明 |
+|---|---|
+| **宽 PN++ 感受野** | SA1 radii × 1.6（0.08/0.16/0.32），SA2 radii × 1.6（0.16/0.32/0.64）；模拟更大局部邻域 |
+| **Zygion 损失加权** | zygion_r / zygion_l loss 权重 × 2.0，其余地标归一化至均值=1 |
+| **强偏转增强** | 基础 yaw ±30°；30% 概率强制采样至 ±40°（hard yaw） |
+| **双视角翻转（dual-view flip）** | 每 batch 同时训练原始 + 镜像，等效样本量加倍 |
+| **EMA 难例过采样** | 每 epoch 记录各样本 zygion 误差；高误差样本下一折采样概率更高（过采样因子 α=2.0，EMA momentum=0.9） |
+| **Warmup + Cosine LR** | 前 20 epochs 线性 warmup（start\_factor=0.1），之后 cosine 退火至 1e-5 |
+| **损失函数** | `total = smooth_L1_coord(weighted) + 0.5 × heatmap_KL`，σ=0.04 |
+| **早停** | patience=100，monitor=val_total |
+
+### 训练进程（5 折内部 KFold，seed=42，ep=400）
+
+| 内折 | best_epoch | 早停 | snap_mesh mean (mm) | snap_mesh median (mm) | snap_mesh P90 (mm) |
+|:---:|---:|:---:|---:|---:|---:|
+| Fold 1 | 353 | ✓ | 3.001 | 2.149 | 5.662 |
+| Fold 2 | 294 | ✓ | 3.110 | 2.287 | 5.748 |
+| Fold 3 | 348 | ✓ | 2.998 | 2.126 | 5.429 |
+| Fold 4 | 331 | ✓ | 3.048 | 2.036 | 6.091 |
+| Fold 5 | 325 | ✓ | 2.889 | 2.088 | 5.745 |
+
+> **训练稳定性极好**：best_epoch 集中于 294~353（跨度仅 59 epochs），折间均值差异仅 0.22mm，远优于 SoftROI 的 124~301（跨度 177 epochs）。
+
+### 5 折平均结果（snap_mesh，20% holdout N=40）
+
+| 指标 | 值 |
+|---|---:|
+| **Mean error (mm)** | **3.009 ± 0.073** |
+| Median（各折均值，mm） | ~2.11 |
+| P90（各折均值，mm） | ~5.73 |
+| RMSE (mm) | 4.471 |
+| MSE (mm²) | 17.909 |
+
+### 逐地标结果（snap_mesh，5 折平均）
+
+| 地标 | Mean (mm) | Std | 较 cascaded_v5 改善 | 较 SoftROI 差距 | 较 flip_v3×200 差距 |
+|---|---:|---:|---:|---:|---:|
+| glabella | 2.789 | 0.268 | -55.2% | +0.007mm | +~1.4mm |
+| nasion | **1.650** | 0.068 | -0.3% | +0.008mm | +~0.5mm |
+| rhinion | 2.891 | 0.162 | -21.3% | +0.573mm | +~1.3mm |
+| nasal_tip | 1.844 | 0.081 | -32.0% | +0.164mm | +~0.9mm |
+| subnasale | 1.753 | 0.159 | -19.1% | +0.007mm | +~0.8mm |
+| alare_r | 3.296 | 0.247 | -28.5% | +0.460mm | +~1.8mm |
+| alare_l | 2.377 | 0.175 | -8.7% | -0.128mm | +~0.9mm |
+| zygion_r | 5.282 | 0.386 | -35.6% | +0.078mm | +~2.9mm |
+| zygion_l | 5.202 | 0.582 | -36.1% | +0.364mm | +~2.9mm |
+| **OVERALL** | **3.009** | **0.073** | **-32.2%** | **+0.169mm** | **+0.75mm** |
+
+### 与历史结果对比
+
+| 方法 | snap_mesh mean (mm) | median (mm) | P90 (mm) | zygion_r (mm) | zygion_l (mm) | 训练稳定性 |
+|---|---:|---:|---:|---:|---:|---|
+| flip_v3 × 200（预设半径） | **2.257** | **1.634** | **4.372** | **~2.3** | **~2.3** | 良好 |
+| SoftROI cascade | 2.840 | ~2.08 | ~5.58 | 5.204 | 4.838 | 差（折间跨度大） |
+| **ZygionFocus（本次）** | **3.009** | **~2.11** | **~5.73** | **5.282** | **5.202** | **极好（折间稳定）** |
+| cascaded_v5（全局端到端） | 4.437 | ~2.49 | ~9.8 | 8.208 | 8.139 | — |
+| 人类标注基线 | 3.955 | — | — | — | — | — |
+
+### 结果解读
+
+1. **相比 cascaded_v5 大幅改善（4.437→3.009mm，-32%），但仍输给 SoftROI（3.009 vs 2.840mm，+0.17mm）**：说明训练侧改进（扩大半径、加权 loss、强增强）有明确收益，但不及结构性变化（SoftROI 精修头）。
+
+2. **训练稳定性是最大优势**：best_epoch 标准差极小，5 折结果非常一致（最差 3.110mm vs 最优 2.889mm，相差仅 0.22mm）。说明 warmup + dual-view flip + EMA 采样的组合对稳定训练动态效果显著。
+
+3. **Zygion 改善上限与 SoftROI 相当（~5.2mm）**：两种方法对 zygion 的改善量接近（都从 ~8.2mm 降至 ~5.2mm），印证了 **"全局架构对侧向地标定位精度有固有上限"** 的结论——无论扩多大半径、加多重权重，缺乏显式局部精修就无法突破。
+
+4. **Rhinion / nasal_tip / alare_r 明显差于 SoftROI**：这些地标需要精细局部特征，SoftROI 的 RefineHead 能针对性池化局部区域；ZygionFocus 只能依赖更大的全局半径，粒度不足。
+
+5. **Fold 5 单折最优结果（2.889mm）**：已接近 SoftROI 的 5 折均值（2.840mm），但这是运气成分较大的单折结果，不作为可靠性能估计。
+
+### 结论
+
+**ZygionFocus 证明了"训练侧最优化的全局级联架构"天花板约为 3.0mm**，超过此值需要结构性改变（如 SoftROI）。同时，其稳定的训练动态（warmup + dual-view flip + EMA 采样）值得移植到 SoftROI 脚本中，有望进一步压低 SoftROI 的折间方差。
+
+**建议后续方向：**
+- 将 ZygionFocus 的训练改进（dual-view flip、EMA 采样、warmup）移植到 `cascade_soft_roi.py`，组合 SoftROI 结构精度优势与 ZygionFocus 训练稳定性优势
+- 对 F010 离群样本（9.134mm）做单独分析，确认是数据标注问题还是该样本的点云几何特殊性
