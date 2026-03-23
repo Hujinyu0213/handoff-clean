@@ -4421,3 +4421,353 @@ Point Transformer backbone 中 FPS（Farthest Point Sampling）、Ball Query、P
 **建议后续方向：**
 - 将 ZygionFocus 的训练改进（dual-view flip、EMA 采样、warmup）移植到 `cascade_soft_roi.py`，组合 SoftROI 结构精度优势与 ZygionFocus 训练稳定性优势
 - 对 F010 离群样本（9.134mm）做单独分析，确认是数据标注问题还是该样本的点云几何特殊性
+
+---
+
+## 2026-03-18
+
+### Activity: Joint Hybrid PT+Patch Floor — 单阶段 Curriculum 端到端训练
+
+**脚本：** `scripts/training/train_heatmap_joint_hybrid_pt_patch_floor_v1_kfold.py`
+**模型文件：** `models/joint_hybrid_pt_patch_floor_seed42_sigma0.04.pth`
+
+---
+
+### 方法概述
+
+**方法名称：** Joint Hybrid PT+Patch Floor（Coarse-to-Fine，固定 Floor 半径策略）
+
+**核心思想：** 将 PointTransformer 全局粗定位（Stage1）与显式局部 Patch 热图残差回归（Stage2）合并为统一网络（`UnifiedCoarseFineNet`），通过**单阶段 Curriculum 端到端训练**联合优化两个阶段，并在 Stage2 热图 refiner 中引入 Stage1 全局特征 conditioning。
+
+#### 模型架构（`UnifiedCoarseFineNet`）
+
+| 组件 | 结构 | 说明 |
+|---|---|---|
+| **Stage1（粗定位）** | `PTCoarseWithGlobalFeature` = PointTransformerEncoder（dims=64/128/256, k=16, pre_fps_n=4096）+ CoarseHead（hidden=256, dropout=0.3） | 输出 9 个地标粗坐标 + 全局特征向量（D 维） |
+| **Stage2（精细回归）** | `JointHeatmapS2Conditioned` = PointNet++ 双层 MSG SetAbstraction + per-landmark MLP head + Stage1 全局特征 conditioning（cond_dim=128） | 以 Stage1 粗坐标为中心裁剪局部 patch（512 点），在 patch 内做 soft-argmax 热图回归残差 |
+| **推理输出** | `refined = centers + pred_residual` | 粗坐标 + 局部残差 = 最终精细坐标 |
+
+#### Stage2 Patch 半径策略（Option A：固定 Floor 半径）
+
+| 地标 | 半径 | jitter |
+|---|---:|---:|
+| glabella | 0.380 | 0.050 |
+| nasion | 0.300 | 0.050 |
+| rhinion | 0.350 | 0.050 |
+| nasal_tip | 0.550 | 0.050 |
+| subnasale | 0.380 | 0.050 |
+| alare_r | 0.370 | 0.050 |
+| alare_l | 0.360 | 0.050 |
+| zygion_r | 0.570 | 0.050 |
+| zygion_l | 0.510 | 0.050 |
+
+#### 训练策略（单阶段 Curriculum）
+
+- **不是**传统三阶段（warmup → stage2 → joint finetune），而是**从第 1 epoch 起 Stage1 + Stage2 同时训练**
+- 所有超参数随 epoch 线性调度（`_lerp`）：
+
+| 参数 | 起始值 | 最终值 | 说明 |
+|---|---:|---:|---|
+| mix_prob | 0.70 | 0.20 | GT 中心替代概率（训练初期多用 GT 中心，后期依赖自身预测） |
+| radius_scale | 1.20 | 1.00 | Patch 半径放大系数（初期放大搜索范围，后期收紧） |
+| jitter_std | 0.080 | 0.050 | 中心点 jitter 噪声标准差 |
+| w_coarse | 1.00 | 0.50 | 粗定位 loss 权重 |
+| w_stage2 | 0.50 | 1.00 | Stage2 热图 loss 权重 |
+| w_refined | 0.20 | 0.50 | 精细坐标 loss 权重 |
+
+- **优化器：** Adam，lr=2e-4，CosineAnnealingLR（eta_min=2e-6）
+- **Loss 函数：** `total = w_coarse × SmoothL1(coarse, gt) + w_stage2 × joint_loss(heatmap) + w_refined × SmoothL1(refined, gt)`
+- **Batch size：** 4
+- **数据增强：** `base.augment_batch`（随机旋转、jitter、缩放等）
+
+---
+
+### 训练流程（Pipeline）
+
+```
+1. 数据加载（200 个面部点云 + 9 地标 GT）
+       ↓
+2. 80/20 Holdout 划分（seed=42）→ train=160, test=40
+       ↓
+3. 5 折 Inner-CV（在 train=160 上）→ 每折 train=128, val=32
+   ├── Inner 1: 训练 320 epochs → val=2.458 mm
+   ├── Inner 2: 训练 320 epochs → val=3.033 mm
+   ├── Inner 3: 训练 320 epochs → val=2.260 mm
+   ├── Inner 4: 训练 320 epochs → val=2.276 mm
+   └── Inner 5: 训练 320 epochs → val=2.209 mm
+       ↓
+4. Inner-CV 选定最终 epoch = median(best_epoch_per_fold) = 276
+       ↓
+5. 全量重训（train=160，epochs=276）→ 最终模型
+       ↓
+6. 在 test=40 上评估（coarse / soft-argmax / snap-pt / snap-mesh）
+```
+
+---
+
+### Inner-CV 结果
+
+| 内折 | val_softargmax_mean (mm) |
+|:---:|---:|
+| Inner 1 | 2.458 |
+| Inner 2 | 3.033 |
+| Inner 3 | 2.260 |
+| Inner 4 | 2.276 |
+| Inner 5 | 2.209 |
+| **均值 ± 标准差** | **2.447 ± 0.305 mm** |
+
+> Inner 2 偏高（3.033 mm），其余 4 折集中在 2.21~2.46 mm，提示数据折间分布差异对该方法仍有一定影响。
+
+---
+
+### GT Coverage 变化（训练前 → 训练后）
+
+全量训练后（N=160），Stage1 粗定位中心到 GT 的距离（GT-ctr dist）与覆盖率：
+
+| 地标 | 训练前 GT-ctr dist | 训练后 GT-ctr dist | 训练后覆盖率 |
+|---|---:|---:|---:|
+| glabella | 1.438 | 0.116 | 100.0% |
+| nasion | 0.853 | 0.106 | 100.0% |
+| rhinion | 0.801 | 0.107 | 100.0% |
+| nasal_tip | 1.110 | 0.121 | 100.0% |
+| subnasale | 0.737 | 0.114 | 98.8% |
+| alare_r | 0.809 | 0.120 | 98.8% |
+| alare_l | 0.810 | 0.122 | 98.8% |
+| zygion_r | 1.277 | 0.197 | 99.4% |
+| zygion_l | 1.200 | 0.180 | 99.4% |
+
+> Stage1 训练后所有地标覆盖率 ≥ 98.8%，GT-ctr dist 从 ~0.7–1.4 降至 ~0.1–0.2，说明 PointTransformer 粗定位非常准确。
+
+---
+
+### 测试集评估结果（seed42_sigma0.04，test N=40）
+
+| 地标 | coarse (mm) | soft-argmax (mm) | snap-pt (mm) | snap-mesh (mm) |
+|---|---:|---:|---:|---:|
+| glabella | 4.505 | 2.274 | 2.443 | 2.272 |
+| nasion | 3.791 | 1.353 | 1.718 | 1.351 |
+| rhinion | 3.639 | 1.842 | 2.028 | 1.828 |
+| nasal_tip | 4.624 | 1.264 | 1.425 | 1.233 |
+| subnasale | 4.519 | 1.029 | 1.378 | 1.009 |
+| alare_r | 4.919 | 2.031 | 2.073 | 2.003 |
+| alare_l | 3.714 | 1.594 | 1.730 | 1.549 |
+| zygion_r | 7.953 | 4.209 | 4.252 | 4.197 |
+| zygion_l | 6.678 | 3.825 | 3.731 | 3.817 |
+
+| 指标 | soft-argmax | snap-pt | snap-mesh |
+|---|---:|---:|---:|
+| **Mean (mm)** | 2.158 | 2.309 | **2.140** |
+| Median (mm) | 1.614 | 2.049 | **1.602** |
+| P90 (mm) | 4.090 | 4.273 | **4.106** |
+
+**最佳后处理方法：snap-mesh（mean 2.140 mm）**
+
+---
+
+### 后处理方法对比说明
+
+评估中比较了同一模型的 4 种输出方式：
+
+| 方法 | 说明 | 整体 Mean (mm) |
+|---|---|---:|
+| coarse | Stage1 粗定位直接输出（未经 Stage2 精修） | ~4.93 |
+| soft-argmax | Stage2 热图 softmax 加权求和得到的连续坐标 | 2.158 |
+| snap-pt | soft-argmax 结果吸附到最近点云点 | 2.309 |
+| snap-mesh | soft-argmax 结果投影到三角网格表面 | **2.140** |
+
+- coarse → snap-mesh 误差下降约 **56.6%**
+- snap-mesh 比 soft-argmax 仅好 0.018 mm，但在几乎所有地标上一致更优，说明网格投影提供了稳定的几何约束
+- snap-pt 整体最差（2.309 mm），可能因离散点云密度/噪声导致吸附到次优点
+
+---
+
+### 与历史最佳结果对比
+
+| 方法 | snap_mesh mean (mm) | median (mm) | P90 (mm) | zygion_r (mm) | zygion_l (mm) |
+|---|---:|---:|---:|---:|---:|
+| **Joint Hybrid PT+Patch Floor（本次）** | **2.140** | **1.602** | **4.106** | **4.197** | **3.817** |
+| flip_v3 × 200（预设半径） | 2.257 | 1.634 | 4.372 | ~2.3 | ~2.3 |
+| SoftROI cascade | 2.840 | ~2.08 | ~5.58 | 5.204 | 4.838 |
+| ZygionFocus | 3.009 | ~2.11 | ~5.73 | 5.282 | 5.202 |
+| cascaded_v5 | 4.437 | ~2.49 | ~9.8 | 8.208 | 8.139 |
+| 人类标注基线 | 3.955 | — | — | — | — |
+
+---
+
+### 结果分析
+
+1. **整体 mean 2.140 mm 为当前最佳**，首次优于 flip_v3 × 200 的 2.257 mm（改善 5.2%），也大幅优于 SoftROI（2.840 mm，改善 24.6%）和 ZygionFocus（3.009 mm，改善 28.9%）。
+
+2. **鼻部中线地标精度极高**：subnasale（1.009 mm）、nasal_tip（1.233 mm）、nasion（1.351 mm）均已接近或低于 1.5 mm，说明 PT coarse-to-fine + patch heatmap 对高曲率、解剖特征明确的区域非常有效。
+
+3. **Zygion 仍是主要瓶颈**：zygion_r（4.197 mm）和 zygion_l（3.817 mm）显著高于其余 7 个地标。但相比 SoftROI（5.204/4.838 mm）已改善约 19.4%/21.1%，相比 ZygionFocus（5.282/5.202 mm）改善约 20.5%/26.6%。不过仍逊于 flip_v3 × 200 的 zygion 结果（~2.3 mm），这可能与 flip_v3 在该 holdout split 下 zygion 碰巧效果好有关。
+
+4. **P90 = 4.106 mm** 也是最优，低于 flip_v3 的 4.372 mm，远好于 SoftROI 的 ~5.58 mm。说明该方法不仅平均误差低，尾部高误差样本也得到了控制。
+
+5. **Median 1.602 mm** 接近 flip_v3 的 1.634 mm，说明一半以上样本的误差已低于 1.6 mm。
+
+6. **Inner-CV 标准差（0.305 mm）** 比 SoftROI 的折间跨度有所改善，但 Inner 2 偏高（3.033 mm），暗示仍有折间不稳定因素。
+
+7. **单阶段 Curriculum 训练策略有效**：相比传统三阶段分别训练，端到端 curriculum 通过连续调度 mix_prob/radius_scale/loss 权重，让 Stage1 和 Stage2 始终协同优化，避免了阶段切换导致的不连续性。
+
+### 结论
+
+**Joint Hybrid PT+Patch Floor 以 2.140 mm（snap-mesh）刷新当前最佳记录**，证明 PointTransformer 粗定位 + 局部 Patch 热图精修 + Stage1 全局特征 conditioning + 固定 Floor 半径 + 单阶段 Curriculum 端到端训练的组合方案是当前最有效的架构。
+
+**关键创新点：**
+- PointTransformer 替代 PointNet++ 作为 Stage1 骨干，提升全局特征质量
+- Stage1 全局特征 conditioning 注入 Stage2，让精修网络可利用全局上下文
+- 固定 Floor 半径策略（Option A）简化超参数，保证 patch 覆盖
+- 单阶段 Curriculum 训练取代三阶段串行训练，实现真正端到端联合优化
+
+**后续优化方向：**
+- 继续攻克 zygion 瓶颈（尝试更大 patch 半径、zygion 专用 loss 加权、多视角增强等）
+- 多 seed 评估以验证结果稳定性（目前仅 seed=42 单次结果）
+- 尝试 sigma=0.03 / 0.05 等热图宽度变体
+
+---
+
+## 2026-03-23
+
+### Activity: Joint Hybrid DiffusionNet+Patch Floor — 完整 5-fold Inner-CV + Final Retrain + Eval
+
+**脚本：** `scripts/training/train_heatmap_joint_hybrid_diffnet_floor_v1_kfold.py`  
+**启动脚本：** `run_joint_hybrid_diffnet_floor_v1.bat` / `run_joint_hybrid_diffnet_floor_v1.ps1`  
+**模型文件：** `models/joint_hybrid_diffnet_floor_seed42_sigma0.04.pth`
+
+---
+
+### 训练设置
+
+- Stage1：DiffusionNet（Stage1 运行在 CPU，Stage2 运行在 CUDA）
+- Stage2：局部 Patch Heatmap Refiner + Stage1 全局特征 conditioning
+- `batch-size=1`
+- `epochs-total=320`
+- `diffnet-c-width=64`
+- `diffnet-n-block=2`
+- `k-eig=32`
+- `input-features=xyz`
+- `sigma=0.04`
+- `val-every=5`
+
+> 为避免 Windows 上 DiffusionNet 稀疏算子/线程路径导致的卡死与 `CLOCK_WATCHDOG_TIMEOUT 0x101`，本次采用了保守稳定配置：单线程 CPU 数学库 + DiffusionNet Stage1 on CPU。
+
+---
+
+### Inner-CV 摘要
+
+| 内折 | 最终 val_softargmax_mean (mm) | 最佳 val epoch | 最佳 val (mm) |
+|---|---:|---:|---:|
+| Inner 1 | 3.534 | 135 | 3.006 |
+| Inner 2 | 3.841 | 20 | 3.736 |
+| Inner 3 | 3.747 | 90 | 3.042 |
+| Inner 4 | 2.998 | 170 | 2.820 |
+| Inner 5 | 2.791 | 115 | 2.632 |
+| **均值 ± 标准差** | **3.382 ± 0.416** | — | — |
+
+**最终选定 epochs = 115**（5 个 inner fold 最佳验证 epoch 的中位数）。
+
+观察：
+- Inner-CV 存在一定折间波动，最优验证 epoch 分布较散（20 / 90 / 115 / 135 / 170）。
+- 说明 DiffusionNet 方案已可稳定收敛，但训练稳定性仍弱于当前最优 PT 主线。
+
+---
+
+### Holdout 测试结果（seed42_sigma0.04，test N=40）
+
+| 地标 | coarse (mm) | soft-argmax (mm) | snap-pt (mm) | snap-mesh (mm) |
+|---|---:|---:|---:|---:|
+| glabella | 5.517 | 3.351 | 3.174 | 3.335 |
+| nasion | 5.364 | 2.151 | 2.173 | 2.151 |
+| rhinion | 5.030 | 2.809 | 2.991 | 2.783 |
+| nasal_tip | 5.757 | 1.640 | 1.843 | 1.608 |
+| subnasale | 5.634 | 1.314 | 1.541 | 1.297 |
+| alare_r | 5.634 | 2.076 | 2.129 | 1.975 |
+| alare_l | 4.711 | 1.839 | 1.849 | 1.771 |
+| zygion_r | 9.296 | 6.360 | 6.281 | 6.322 |
+| zygion_l | 9.072 | 6.771 | 6.793 | 6.776 |
+
+| 指标 | soft-argmax | snap-pt | snap-mesh |
+|---|---:|---:|---:|
+| **Mean (mm)** | 3.146 | 3.197 | **3.113** |
+| Median (mm) | 2.102 | 2.320 | **2.047** |
+| P90 (mm) | 6.960 | 7.232 | **6.958** |
+| P95 (mm) | 9.002 | 9.295 | **9.020** |
+
+**最佳后处理方法：snap-mesh（mean 3.113 mm）**
+
+---
+
+### 与本项目当前最优 PT 结果逐地标对比（snap-mesh）
+
+参考当前最优：**Joint Hybrid PT+Patch Floor = 2.140 mm**。
+
+| 地标 | DiffusionNet | PT 最优 | 差值（DiffNet - PT） |
+|---|---:|---:|---:|
+| glabella | 3.335 | 2.272 | +1.063 |
+| nasion | 2.151 | 1.351 | +0.800 |
+| rhinion | 2.783 | 1.828 | +0.955 |
+| nasal_tip | 1.608 | 1.233 | +0.375 |
+| subnasale | 1.297 | 1.009 | +0.288 |
+| alare_r | 1.975 | 2.003 | **-0.028** |
+| alare_l | 1.771 | 1.549 | +0.222 |
+| zygion_r | 6.322 | 4.197 | +2.125 |
+| zygion_l | 6.776 | 3.817 | +2.959 |
+| **OVERALL** | **3.113** | **2.140** | **+0.973** |
+
+结论：
+- DiffusionNet 版本已经成功跑通完整流程，且结果有效。
+- 整体精度明显优于早期 smoke test（当时 `snap-mesh ≈ 3.688 mm`），说明完整训练有效。
+- 但与当前最优 PT 主线相比，**整体仍落后 0.973 mm**。
+- 唯一略优于 PT 的地标是 `alare_r`（1.975 vs 2.003 mm），但优势极小。
+- 真正拉开差距的是 `zygion_r / zygion_l`，这是 DiffusionNet 当前最主要瓶颈。
+
+---
+
+### 结果分析
+
+1. **DiffusionNet 已具备可用精度，但还不是最优主线。**
+  - `snap-mesh = 3.113 mm`，已经是一个可训练、可评估、可部署复现实验的稳定版本。
+  - 相比 PT 最优 `2.140 mm`，仍有明显差距。
+
+2. **鼻部中线区域表现较强。**
+  - `subnasale = 1.297 mm`
+  - `nasal_tip = 1.608 mm`
+  - `nasion = 2.151 mm`
+  说明 DiffusionNet + Patch 在中线几何较明确区域具备较好的定位能力。
+
+3. **双侧 zygion 是绝对短板。**
+  - `zygion_r = 6.322 mm`
+  - `zygion_l = 6.776 mm`
+  这两个点几乎决定了 DiffusionNet 为什么整体追不上 PT。
+
+4. **误差分布中位数不错，但尾部偏长。**
+  - `median = 2.047 mm`
+  - `P90 = 6.958 mm`
+  - `P95 = 9.020 mm`
+  表明大多数样本并不差，但难例尾部仍较重。
+
+5. **当前稳定性来自保守配置。**
+  本次训练成功的关键不是单纯换 backbone，而是结合了：
+  - DiffusionNet Stage1 on CPU
+  - `k-eig=32`
+  - `c-width=64`
+  - `n-block=2`
+  - 单线程 CPU 数学库限制
+
+---
+
+### 当前判断与后续方向
+
+**当前判断：**
+- DiffusionNet 分支已经从“无法稳定训练”提升到“完整可复现且结果有效”。
+- 但在精度层面，**目前仍应把 PT+Patch Floor 作为主线最优方案**。
+
+**建议后续 DiffusionNet 优化方向：**
+- 针对 `zygion_r / zygion_l` 做定向优化（更大 patch 半径、zygion loss 加权、hard mining）
+- 先小步增加模型容量：`diffnet-n-block 2 -> 3`，`diffnet-c-width 64 -> 96`
+- 尝试 `input-features = hks`
+- 保持 `k-eig=32` 与 `stage1=cpu`，优先保证稳定性
+
+**结论：**
+DiffusionNet 版本现已达到**稳定可用**水平，但**尚未超过当前最佳 PT 方案**；若继续投入优化，应重点围绕 `zygion` 薄弱点展开。
