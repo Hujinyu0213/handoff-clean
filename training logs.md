@@ -4771,3 +4771,93 @@ Point Transformer backbone 中 FPS（Farthest Point Sampling）、Ball Query、P
 
 **结论：**
 DiffusionNet 版本现已达到**稳定可用**水平，但**尚未超过当前最佳 PT 方案**；若继续投入优化，应重点围绕 `zygion` 薄弱点展开。
+
+---
+
+## 2026-03-26
+
+### Activity: Joint Hybrid DiffusionNet+Patch Floor — 第二轮完整 Inner-CV + Final Retrain + Holdout Eval（selected_epochs=220）
+
+**脚本：** `scripts/training/train_heatmap_joint_hybrid_diffnet_floor_v1_kfold.py`  
+**最终模型：** `models/joint_hybrid_diffnet_floor_seed42_sigma0.04.pth`  
+**评估文件：** `results/joint_hybrid_diffnet_floor_eval_seed42_sigma0.04.json`  
+**汇总文件：** `results/joint_hybrid_diffnet_floor_holdout_summary_seed42.json`
+
+---
+
+### Inner-CV 摘要（第二轮，selected_epochs=220）
+
+| 内折 | 最终 val_softargmax (mm) | 最佳 val epoch | 最佳 val (mm) |
+|---|---:|---:|---:|
+| Inner 1 | 3.422 | 145 | 2.961 |
+| Inner 2 | 3.593 | 220 | 3.426 |
+| Inner 3 | 2.993 | 230 | 2.943 |
+| Inner 4 | 2.789 | 265 | 2.710 |
+| Inner 5 | 3.037 | 160 | 2.775 |
+| **均值 ± 标准差** | **3.167 ± 0.295** | — | — |
+
+**选定 epochs = 220**（5 个内折最佳验证 epoch 的中位数：145 / 220 / 230 / 265 / 160 → 排序后中位数 = 220）。
+
+---
+
+### Holdout 测试结果（seed42_sigma0.04，selected_epochs=220，test N=40）
+
+| 地标 | coarse (mm) | soft-argmax (mm) | snap-nearest (mm) | snap-mesh (mm) |
+|---|---:|---:|---:|---:|
+| glabella | 7.690 | 3.376 | 3.454 | 3.372 |
+| nasion | 6.923 | 2.004 | 2.027 | 1.993 |
+| rhinion | 6.879 | 2.767 | 2.968 | 2.752 |
+| nasal_tip | 6.552 | 1.524 | 1.594 | 1.470 |
+| subnasale | 5.266 | 1.240 | 1.554 | 1.228 |
+| alare_r | 7.368 | 2.077 | 2.015 | 2.041 |
+| alare_l | 4.950 | 1.827 | 1.853 | 1.707 |
+| zygion_r | 9.047 | 5.685 | 5.647 | 5.679 |
+| zygion_l | 8.155 | 5.086 | 5.084 | 5.059 |
+
+| 指标 | soft-argmax | snap-nearest | **snap-mesh** |
+|---|---:|---:|---:|
+| **Mean (mm)** | 2.843 | 2.911 | **2.811** |
+| Median (mm) | 2.082 | 2.285 | **2.025** |
+| P75 (mm) | 3.672 | 4.046 | **3.654** |
+| P90 (mm) | 5.648 | 5.853 | **5.677** |
+| P95 (mm) | 7.246 | 7.720 | **7.231** |
+
+**最佳后处理：snap-mesh（mean = 2.811 mm）**  
+**较上一轮（3.113 mm）提升 0.302 mm（-9.7%）**
+
+---
+
+### 与第一轮结果对比
+
+| 指标 | 第一轮（ep=115） | 第二轮（ep=220） | 变化 |
+|---|---:|---:|---:|
+| snap-mesh mean (mm) | 3.113 | **2.811** | **-0.302 (-9.7%)** |
+| snap-mesh median (mm) | 2.047 | **2.025** | -0.022 |
+| snap-mesh P90 (mm) | 6.958 | **5.677** | -1.281 |
+
+---
+
+### 与当前最优 PT+Patch Floor 对比（snap-mesh）
+
+| 地标 | DiffusionNet ep220 | PT 最优（2.140 mm） | 差值 |
+|---|---:|---:|---:|
+| glabella | 3.372 | 2.272 | +1.100 |
+| nasion | 1.993 | 1.351 | +0.642 |
+| rhinion | 2.752 | 1.828 | +0.924 |
+| nasal_tip | 1.470 | 1.233 | +0.237 |
+| subnasale | 1.228 | 1.009 | +0.219 |
+| alare_r | 2.041 | 2.003 | +0.038 |
+| alare_l | 1.707 | 1.549 | +0.158 |
+| zygion_r | 5.679 | 4.197 | +1.482 |
+| zygion_l | 5.059 | 3.817 | +1.242 |
+| **OVERALL** | **2.811** | **2.140** | **+0.671** |
+
+---
+
+### 结论
+
+- 第二轮使用更多 epochs（220 vs 115），holdout snap-mesh 从 3.113 mm 降至 **2.811 mm**，改善显著（-9.7%）。
+- 与当前最优 PT+Patch Floor（2.140 mm）差距缩小至 **0.671 mm**（上一轮为 0.973 mm）。
+- 主要瓶颈仍为 `zygion_r`（5.679 mm）和 `zygion_l`（5.059 mm）。
+- 鼻部中线地标（subnasale 1.228、nasal_tip 1.470、nasion 1.993）与 PT 最优已接近。
+- DiffusionNet 分支当前已具备稳定可用精度，**但精度仍低于 PT+Patch Floor 主线**；继续优化应聚焦 zygion 方向。
