@@ -5079,3 +5079,70 @@ ose_landmarks.npy (last 9 of 21 nodes), evaluated in mm
 5. **Practical conclusion:** without retraining the full model, the only realistic path is to add a **stronger pre-alignment / canonical face-crop stage** before inference. A simple test-time recrop is insufficient.
 
 6. **Recommended next step (no full retrain):** build a rigid/template-based STL alignment or another stable face-anchor step, then feed the aligned crop into the existing model unchanged.
+
+---
+
+## 2026-04-10
+
+### Activity: PointNet++ Baseline (Patient-Based Split) — Final Evaluation
+
+**Script:** `scripts/training/main_script_pointnet2_kfold.py`  
+**History:** `results/training_histories/training_history_pointnet2_baseline_kfold.json`  
+**Best model:** `models/pointnet2_baseline_kfold_best.pth`
+
+### Training Setup (from run record)
+
+- Dataset: 200 scans (100 patients × 2 scans)
+- Split: patient-based 80/20 (train patients=80, test patients=20)
+- KFold: 5-fold inner CV on train split (effective=5)
+- Backbone: PointNet2RegMSG (output 27 = 9 landmarks × xyz)
+- Preprocess: PC centroid + std normalization, mesh-uniform 16384 points
+- Loss: SmoothL1
+- Optimizer/Scheduler: Adam (lr=0.001), StepLR(step=80, gamma=0.7)
+- Batch/Epoch: 8 / 220
+- Run duration: ~8.49 hours
+
+### Fold Validation Results (best val mm)
+
+| Fold | best_val_mm | train_scans | val_scans |
+|---:|---:|---:|---:|
+| 1 | 7.648 | 128 | 32 |
+| 2 | 6.519 | 128 | 32 |
+| 3 | 7.705 | 128 | 32 |
+| 4 | 6.719 | 128 | 32 |
+| 5 | 7.446 | 128 | 32 |
+| **Mean ± Std** | **7.207 ± 0.492** | — | — |
+
+**Best fold:** Fold 2 (6.519 mm)
+
+### Holdout Test Results (N=40, mm)
+
+| Metric | Raw | Snap-mesh |
+|---|---:|---:|
+| **Overall mean** | 6.321 | **5.322** |
+| Median | 6.044 | **4.805** |
+| P90 | 9.887 | **9.275** |
+
+> 说明：此处 `snap-mesh` 为在同一 best checkpoint 上做三角网格投影后的后处理评估（无需重训）。
+
+#### Per-Landmark Mean Error (mm)
+
+| Landmark | Raw | Snap-mesh |
+|---|---:|---:|
+| glabella | 6.854 | **5.874** |
+| nasion | 5.879 | **5.042** |
+| rhinion | 5.698 | **5.073** |
+| nasal_tip | 6.121 | **5.233** |
+| subnasale | 5.073 | **3.834** |
+| alare_r | 4.904 | **3.621** |
+| alare_l | 5.446 | **4.305** |
+| zygion_r | 7.894 | **6.884** |
+| zygion_l | 9.019 | **8.029** |
+
+### Evaluation Summary
+
+1. 当前 baseline 在 **snap-mesh 后处理**下由 6.321 mm 降至 **5.322 mm**（约 **-15.8%**），说明该模型输出可从几何投影中获益。
+2. 即便加入 snap-mesh，结果仍明显落后于当前 hybrid/PT 主线（约 2.1–2.5 mm）。
+3. 误差模式未改变：**zygion 仍是主要瓶颈**（`zygion_l`/`zygion_r`最高）。
+4. 该实验可作为干净的 PointNet++ baseline；生产精度仍建议使用 coarse-to-fine/hybrid 路线。
+

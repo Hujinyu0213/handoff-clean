@@ -20,6 +20,7 @@ import sys
 import json
 import copy
 import shutil
+from datetime import datetime
 
 # Set before any CUDA context is created.
 os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
@@ -214,6 +215,30 @@ def evaluate_mm(model, X_np, Y_np, scales_np):
     return errs
 
 
+def evaluate_mm_with_snap_mesh(model, X_np, Y_np, scales_np, full_clouds, triangles):
+    """
+    Return tuple:
+      - errs_raw  : (N, 9) mm
+      - errs_snap : (N, 9) mm  (triangle-mesh projection; fallback to nearest point)
+    """
+    model.eval()
+    with torch.no_grad():
+        X_t = torch.from_numpy(X_np).float().to(device)
+        pred = model(X_t).cpu().numpy().reshape(-1, NUM_LANDMARKS, 3)  # (N,9,3)
+
+    errs_raw = np.linalg.norm(pred - Y_np, axis=2) * scales_np[:, None]
+
+    snapped = np.empty_like(pred, dtype=np.float32)
+    for i in range(pred.shape[0]):
+        pc_full = full_clouds[i]
+        tri = triangles[i] if triangles is not None else None
+        for k in range(NUM_LANDMARKS):
+            snapped[i, k] = base.snap_to_mesh(pred[i, k], pc_full, tri)
+
+    errs_snap = np.linalg.norm(snapped - Y_np, axis=2) * scales_np[:, None]
+    return errs_raw, errs_snap
+
+
 def print_eval(tag, errs):
     """Print per-landmark and overall statistics."""
     print(f"\n[{tag}]  N={errs.shape[0]}")
@@ -256,7 +281,7 @@ def train_kfold():
     print("=" * 60 + "\n")
 
     # ── 1. Load data (same pipeline as all recent experiments) ────────────────
-    X, Y, scales, names, _clouds, _tris = base.load_data()
+    X, Y, scales, names, full_clouds, triangles = base.load_data()
     # X: (N, 3, 16384)  Y: (N, 9, 3) normalised  scales: (N,) mm
     print(f"\nTotal samples loaded: {len(X)}")
 
@@ -282,6 +307,8 @@ def train_kfold():
     X_test     = X[test_idx]
     Y_test     = Y[test_idx]
     S_test     = scales[test_idx]
+    full_clouds_test = [full_clouds[i] for i in test_idx]
+    triangles_test   = [triangles[i] for i in test_idx]
 
     # ── 3. 5-Fold cross-validation (patient-level) ────────────────────────────
     criterion        = nn.SmoothL1Loss()
@@ -289,6 +316,57 @@ def train_kfold():
     all_histories    = []
     best_overall_mm  = float("inf")
     best_fold_idx    = -1
+
+    # Live history persistence (crash-safe)
+    result_dir = os.path.join(ROOT_DIR, "results", "training_histories")
+    os.makedirs(result_dir, exist_ok=True)
+    result_path = os.path.join(result_dir, "training_history_pointnet2_baseline_kfold.json")
+
+    run_started_at = datetime.now().isoformat(timespec="seconds")
+
+    def save_progress(status, current_fold=0, current_epoch=0, test_results=None):
+        val_mms = [r["best_val_mm"] for r in fold_results] if fold_results else []
+        payload = {
+            "status": status,
+            "updated_at": datetime.now().isoformat(timespec="seconds"),
+            "run_started_at": run_started_at,
+            "current_fold": int(current_fold),
+            "current_epoch": int(current_epoch),
+            "model": "PointNet2RegMSG (baseline)",
+            "seed": RANDOM_SEED,
+            "split": f"patient-based {int((1-TEST_FRACTION)*100)}/{int(TEST_FRACTION*100)}",
+            "train_patients": len(train_patients),
+            "test_patients": len(test_patients),
+            "hyperparameters": {
+                "learning_rate": LEARNING_RATE,
+                "lr_decay_step": LR_DECAY_STEP,
+                "lr_decay_gamma": LR_DECAY_GAMMA,
+                "batch_size": BATCH_SIZE,
+                "dropout": DROPOUT_RATE,
+                "num_epochs": NUM_EPOCHS,
+                "loss": "SmoothL1",
+                "max_points": base.MAX_POINTS,
+                "sampling": "mesh-uniform (fallback: FPS)",
+            },
+            "k_folds": K_FOLDS,
+            "k_folds_effective": int(n_inner),
+            "fold_results": fold_results,
+            "cv_summary": {
+                "mean_val_mm": float(np.mean(val_mms)) if val_mms else None,
+                "std_val_mm": float(np.std(val_mms)) if val_mms else None,
+                "best_fold": int(best_fold_idx) if best_fold_idx > 0 else None,
+                "best_val_mm": float(best_overall_mm) if best_fold_idx > 0 else None,
+            },
+            "test_results": test_results,
+            "training_histories": all_histories,
+        }
+        tmp_path = result_path + ".tmp"
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2, ensure_ascii=False)
+        os.replace(tmp_path, result_path)
+
+    # create file immediately so progress exists even before first fold ends
+    save_progress(status="running", current_fold=0, current_epoch=0)
 
     for fold_idx, (tr_loc, val_loc) in enumerate(
         patient_kfold(names_arr, train_idx, k=n_inner, seed=RANDOM_SEED), start=1
@@ -365,6 +443,7 @@ def train_kfold():
             if epoch % 20 == 0 or epoch == NUM_EPOCHS:
                 print(f"  Epoch {epoch:>3}/{NUM_EPOCHS}  "
                       f"train_loss={avg_train:.5f}  val_mm={val_mm:.3f}  best={best_val_mm:.3f}")
+                save_progress(status="running", current_fold=fold_idx, current_epoch=epoch)
 
         # Save per-fold best
         fold_path = os.path.join(MODELS_DIR, f"pointnet2_baseline_kfold_fold{fold_idx}_best.pth")
@@ -389,6 +468,9 @@ def train_kfold():
             best_overall_mm  = best_val_mm
             best_fold_idx    = fold_idx
 
+        # persist at fold boundary as well
+        save_progress(status="running", current_fold=fold_idx, current_epoch=NUM_EPOCHS)
+
     # ── 4. Copy best fold model ───────────────────────────────────────────────
     best_fold_path    = os.path.join(MODELS_DIR, f"pointnet2_baseline_kfold_fold{best_fold_idx}_best.pth")
     best_overall_path = os.path.join(MODELS_DIR, "pointnet2_baseline_kfold_best.pth")
@@ -400,61 +482,55 @@ def train_kfold():
                                  normal_channel=False,
                                  dropout=DROPOUT_RATE).to(device)
     best_model.load_state_dict(torch.load(best_overall_path, map_location=device))
-    test_errs = evaluate_mm(best_model, X_test, Y_test, S_test)
-    print_eval("TEST SET (held-out)", test_errs)
+    test_errs_raw, test_errs_snap = evaluate_mm_with_snap_mesh(
+        best_model,
+        X_test,
+        Y_test,
+        S_test,
+        full_clouds_test,
+        triangles_test,
+    )
+    print_eval("TEST SET (held-out, raw)", test_errs_raw)
+    print_eval("TEST SET (held-out, snap-mesh)", test_errs_snap)
 
-    # ── 6. Save results JSON ──────────────────────────────────────────────────
-    val_mms = [r["best_val_mm"] for r in fold_results]
-    output  = {
-        "model": "PointNet2RegMSG (baseline)",
-        "seed": RANDOM_SEED,
-        "split": f"patient-based {int((1-TEST_FRACTION)*100)}/{int(TEST_FRACTION*100)}",
-        "train_patients": len(train_patients),
-        "test_patients":  len(test_patients),
-        "hyperparameters": {
-            "learning_rate":   LEARNING_RATE,
-            "lr_decay_step":   LR_DECAY_STEP,
-            "lr_decay_gamma":  LR_DECAY_GAMMA,
-            "batch_size":      BATCH_SIZE,
-            "dropout":         DROPOUT_RATE,
-            "num_epochs":      NUM_EPOCHS,
-            "loss":            "SmoothL1",
-            "max_points":      base.MAX_POINTS,
-            "sampling":        "mesh-uniform (fallback: FPS)",
-        },
-        "k_folds": K_FOLDS,
-        "k_folds_effective": int(n_inner),
-        "fold_results": fold_results,
-        "cv_summary": {
-            "mean_val_mm": float(np.mean(val_mms)),
-            "std_val_mm":  float(np.std(val_mms)),
-            "best_fold":   int(best_fold_idx),
-        },
-        "test_results": {
-            "n_scans":      int(len(X_test)),
-            "overall_mean": float(test_errs.mean()),
-            "overall_median": float(np.median(test_errs)),
-            "overall_p90":  float(np.percentile(test_errs, 90)),
+    # ── 6. Save final JSON state ──────────────────────────────────────────────
+    final_test_results = {
+        "primary_metric": "snap_mesh",
+        "n_scans": int(len(X_test)),
+        "raw": {
+            "overall_mean": float(test_errs_raw.mean()),
+            "overall_median": float(np.median(test_errs_raw)),
+            "overall_p90": float(np.percentile(test_errs_raw, 90)),
             "per_landmark": {
-                lm: float(test_errs[:, k].mean())
+                lm: float(test_errs_raw[:, k].mean())
                 for k, lm in enumerate(LANDMARK_NAMES)
             },
         },
-        "training_histories": all_histories,
+        "snap_mesh": {
+            "overall_mean": float(test_errs_snap.mean()),
+            "overall_median": float(np.median(test_errs_snap)),
+            "overall_p90": float(np.percentile(test_errs_snap, 90)),
+            "per_landmark": {
+                lm: float(test_errs_snap[:, k].mean())
+                for k, lm in enumerate(LANDMARK_NAMES)
+            },
+        },
     }
-
-    result_dir = os.path.join(ROOT_DIR, "results", "training_histories")
-    os.makedirs(result_dir, exist_ok=True)
-    result_path = os.path.join(result_dir, "training_history_pointnet2_baseline_kfold.json")
-    with open(result_path, "w", encoding="utf-8") as f:
-        json.dump(output, f, indent=2, ensure_ascii=False)
+    save_progress(
+        status="completed",
+        current_fold=n_inner,
+        current_epoch=NUM_EPOCHS,
+        test_results=final_test_results,
+    )
 
     # ── 7. Final summary ──────────────────────────────────────────────────────
+    val_mms = [r["best_val_mm"] for r in fold_results]
     print("\n" + "=" * 60)
     print("  TRAINING COMPLETE — PointNet++ Baseline")
     print("=" * 60)
     print(f"  CV mean val : {np.mean(val_mms):.3f} ± {np.std(val_mms):.3f} mm")
-    print(f"  Test overall: {test_errs.mean():.3f} mm  (median {np.median(test_errs):.3f}, P90 {np.percentile(test_errs,90):.3f})")
+    print(f"  Test raw     : {test_errs_raw.mean():.3f} mm  (median {np.median(test_errs_raw):.3f}, P90 {np.percentile(test_errs_raw,90):.3f})")
+    print(f"  Test snapmesh: {test_errs_snap.mean():.3f} mm  (median {np.median(test_errs_snap):.3f}, P90 {np.percentile(test_errs_snap,90):.3f})")
     print(f"  Best model  : {best_overall_path}")
     print(f"  Results JSON: {result_path}")
 
