@@ -20,6 +20,10 @@ import sys
 import json
 import copy
 import shutil
+
+# Set before any CUDA context is created.
+os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+
 import numpy as np
 import torch
 import torch.nn as nn
@@ -45,7 +49,7 @@ for p in (ROOT_DIR, UTILS_DIR, MODELS_DIR, BASE_DIR):
 # Import shared data-loading utilities (same preprocessing as all recent scripts)
 import train_heatmap_joint_flip_v3 as base
 
-from pointnet2_reg import PointNet2RegMSG
+from models.pointnet2_reg import PointNet2RegMSG
 
 # ── Hyper-parameters ──────────────────────────────────────────────────────────
 NUM_LANDMARKS  = 9
@@ -64,7 +68,6 @@ LR_DECAY_GAMMA = 0.7
 DROPOUT_RATE   = 0.35
 
 # Determinism
-os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
 torch.backends.cudnn.deterministic = True
 torch.backends.cudnn.benchmark     = False
 try:
@@ -186,8 +189,6 @@ def maybe_flip(batch_pc, batch_lbl, prob=0.2):
     """Randomly flip along X axis; used as additional augment."""
     B = batch_pc.size(0)
     mask = (torch.rand(B) < prob).to(batch_pc.device)
-    flip = torch.ones(3, device=batch_pc.device)
-    flip[0] = -1.0
     for b in range(B):
         if mask[b]:
             batch_pc[b, 0, :] *= -1
@@ -230,6 +231,30 @@ def print_eval(tag, errs):
 # ══════════════════════════════════════════════════════════════════════════════
 
 def train_kfold():
+    # ── 0. Print configuration ────────────────────────────────────────────────
+    print("\n" + "=" * 60)
+    print("  PointNet++ Regression Baseline — Configuration")
+    print("=" * 60)
+    print(f"  {'Model':<22}: PointNet2RegMSG  output_dim={OUTPUT_DIM}")
+    print(f"  {'Landmarks':<22}: {NUM_LANDMARKS}  {LANDMARK_NAMES}")
+    print(f"  {'Max points':<22}: {base.MAX_POINTS}  (mesh-uniform; fallback FPS)")
+    print(f"  {'Normalisation':<22}: PC centroid + std")
+    print(f"  {'Sampling':<22}: mesh-uniform (triangles.npy) / FPS")
+    print(f"  {'Device':<22}: {device}")
+    print()
+    print(f"  {'K-Folds':<22}: {K_FOLDS}")
+    print(f"  {'Random seed':<22}: {RANDOM_SEED}")
+    print(f"  {'Test fraction':<22}: {TEST_FRACTION:.0%}  (patient-based split)")
+    print()
+    print(f"  {'Batch size':<22}: {BATCH_SIZE}")
+    print(f"  {'Epochs':<22}: {NUM_EPOCHS}")
+    print(f"  {'Learning rate':<22}: {LEARNING_RATE}")
+    print(f"  {'LR decay step':<22}: {LR_DECAY_STEP}  gamma={LR_DECAY_GAMMA}")
+    print(f"  {'Dropout':<22}: {DROPOUT_RATE}")
+    print(f"  {'Loss':<22}: SmoothL1")
+    print(f"  {'Print interval':<22}: every 20 epochs")
+    print("=" * 60 + "\n")
+
     # ── 1. Load data (same pipeline as all recent experiments) ────────────────
     X, Y, scales, names, _clouds, _tris = base.load_data()
     # X: (N, 3, 16384)  Y: (N, 9, 3) normalised  scales: (N,) mm
@@ -244,6 +269,10 @@ def train_kfold():
     test_patients  = set(patient_id_from_name(names[i]) for i in test_idx)
     assert train_patients.isdisjoint(test_patients), "DATA LEAKAGE: patient in both splits!"
     print(f"Train patients: {len(train_patients)}, Test patients: {len(test_patients)}")
+
+    n_inner = max(2, min(K_FOLDS, len(train_patients)))
+    if n_inner != K_FOLDS:
+        print(f"[warn] K_FOLDS={K_FOLDS} > train_patients={len(train_patients)}; using n_splits={n_inner}")
 
     Xtr_full   = X[train_idx]
     Ytr_full   = Y[train_idx]
@@ -262,19 +291,15 @@ def train_kfold():
     best_fold_idx    = -1
 
     for fold_idx, (tr_loc, val_loc) in enumerate(
-        patient_kfold(names_arr, train_idx, k=K_FOLDS, seed=RANDOM_SEED), start=1
+        patient_kfold(names_arr, train_idx, k=n_inner, seed=RANDOM_SEED), start=1
     ):
         print(f"\n{'='*60}")
-        print(f"  FOLD {fold_idx}/{K_FOLDS}  |  train={len(tr_loc)}  val={len(val_loc)}")
+        print(f"  FOLD {fold_idx}/{n_inner}  |  train={len(tr_loc)}  val={len(val_loc)}")
         print(f"{'='*60}")
 
         X_tr, Y_tr = Xtr_full[tr_loc],  Ytr_full[tr_loc]
         X_va, Y_va = Xtr_full[val_loc], Ytr_full[val_loc]
         S_va       = Str_full[val_loc]
-
-        # Flat labels for loss; we restore (B,9,3) after
-        Y_tr_flat = Y_tr.reshape(len(Y_tr), -1)  # (N, 27)
-        Y_va_flat = Y_va.reshape(len(Y_va), -1)
 
         model = PointNet2RegMSG(output_dim=OUTPUT_DIM,
                                 normal_channel=False,
@@ -285,7 +310,6 @@ def train_kfold():
 
         # Pre-move validation data to GPU
         X_va_t    = torch.from_numpy(X_va).float().to(device)
-        Y_va_flat_t = torch.from_numpy(Y_va_flat).float().to(device)
 
         # Training DataLoader (CPU tensors; augment on-the-fly)
         train_ds  = TensorDataset(
@@ -399,6 +423,7 @@ def train_kfold():
             "sampling":        "mesh-uniform (fallback: FPS)",
         },
         "k_folds": K_FOLDS,
+        "k_folds_effective": int(n_inner),
         "fold_results": fold_results,
         "cv_summary": {
             "mean_val_mm": float(np.mean(val_mms)),
