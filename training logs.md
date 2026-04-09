@@ -4861,3 +4861,163 @@ DiffusionNet 版本现已达到**稳定可用**水平，但**尚未超过当前�
 - 主要瓶颈仍为 `zygion_r`（5.679 mm）和 `zygion_l`（5.059 mm）。
 - 鼻部中线地标（subnasale 1.228、nasal_tip 1.470、nasion 1.993）与 PT 最优已接近。
 - DiffusionNet 分支当前已具备稳定可用精度，**但精度仍低于 PT+Patch Floor 主线**；继续优化应聚焦 zygion 方向。
+
+---
+
+## 2026-04-08
+
+### Activity: Intra-Annotator (Test–Retest) Error Analysis — Annotator Hu
+
+**Objective:** Quantify Hu’s self-consistency by comparing original annotations (landmarks_hu, last 9 of 21 nodes) against re-annotations (landmarks_hu_re, all 9 nodes) across all 10 subjects.
+
+**Script:** nalysis_code/intra_annotator_error_hu.py
+
+**Data:**
+- Session 1: data/landmarks_seperate/landmarks_hu/ — nodes 13–21 (last 9 of 21)
+- Session 2: data/landmarks_seperate/landmarks_hu_re/ — all 9 nodes
+- Subjects: m1–m10 (N = 10)
+
+#### Per-Landmark Intra-Annotator Error
+
+| Landmark   | Mean (mm) | Std (mm) | Min (mm) | Max (mm) |
+|:-----------|----------:|---------:|---------:|---------:|
+| Glabella   |     1.164 |    0.744 |    0.000 |    2.258 |
+| Nasion     |     1.520 |    1.075 |    0.000 |    2.949 |
+| Rhinion    |     2.956 |    1.742 |    1.123 |    7.016 |
+| Nasal Tip  |     1.272 |    0.607 |    0.062 |    2.145 |
+| Subnasale  |     1.315 |    0.623 |    0.410 |    2.618 |
+| Alare (R)  |     2.237 |    1.174 |    0.895 |    4.602 |
+| Alare (L)  |     1.524 |    0.958 |    0.000 |    2.903 |
+| Zygion (R) |     4.193 |    1.550 |    1.422 |    6.749 |
+| Zygion (L) |     4.188 |    1.905 |    1.240 |    7.096 |
+| **OVERALL**| **2.263** |**1.697** |          |          |
+
+#### Per-Subject Mean Error (averaged over 9 landmarks)
+
+| Subject | Mean (mm) | Std (mm) | Min (mm) | Max (mm) |
+|:--------|----------:|---------:|---------:|---------:|
+| m1      |     2.076 |    1.240 |    0.000 |    4.360 |
+| m2      |     1.917 |    0.943 |    0.335 |    3.584 |
+| m3      |     2.276 |    1.144 |    0.776 |    4.662 |
+| m4      |     2.539 |    1.797 |    0.475 |    5.795 |
+| m5      |     2.405 |    1.947 |    0.000 |    7.016 |
+| m6      |     2.001 |    1.776 |    0.062 |    6.749 |
+| m7      |     2.653 |    1.949 |    0.836 |    7.096 |
+| m8      |     2.638 |    1.633 |    1.101 |    6.316 |
+| m9      |     2.075 |    1.740 |    0.000 |    4.602 |
+| m10     |     2.050 |    2.171 |    0.000 |    6.125 |
+
+#### Detailed Errors per Subject × Landmark (mm)
+
+| Subject | Glabella | Nasion | Rhinion | Nasal Tip | Subnasale | Alare (R) | Alare (L) | Zygion (R) | Zygion (L) |
+|:--------|--------:|-------:|--------:|----------:|----------:|----------:|----------:|-----------:|-----------:|
+| m1      |   0.000 |  2.261 |   3.053 |     2.145 |     0.922 |     0.895 |     2.836 |      2.212 |      4.360 |
+| m2      |   0.823 |  0.335 |   2.597 |     2.127 |     2.618 |     2.140 |     1.793 |      3.584 |      1.240 |
+| m3      |   1.913 |  2.949 |   4.662 |     1.408 |     0.776 |     2.495 |     1.514 |      1.422 |      3.344 |
+| m4      |   1.620 |  1.038 |   2.859 |     0.475 |     1.258 |     3.894 |     1.056 |      5.795 |      4.850 |
+| m5      |   0.877 |  2.900 |   7.016 |     1.454 |     2.191 |     1.154 |     0.000 |      3.801 |      2.248 |
+| m6      |   1.071 |  2.156 |   1.680 |     0.062 |     1.099 |     1.893 |     1.520 |      6.749 |      1.782 |
+| m7      |   2.258 |  0.836 |   3.829 |     1.184 |     1.052 |     1.126 |     2.288 |      4.207 |      7.096 |
+| m8      |   1.101 |  2.407 |   1.310 |     1.150 |     1.493 |     2.791 |     2.903 |      4.272 |      6.316 |
+| m9      |   1.971 |  0.314 |   1.428 |     1.401 |     0.410 |     4.602 |     0.000 |      4.028 |      4.523 |
+| m10     |   0.000 |  0.000 |   1.123 |     1.312 |     1.331 |     1.376 |     1.328 |      5.859 |      6.125 |
+
+#### Key Observations
+
+- **Mean intra-annotator error = 2.263 mm** — sets a practical lower bound for any model’s achievable accuracy on this dataset.
+- **Worst landmarks:** Zygion (R) 4.193 mm and Zygion (L) 4.188 mm — consistent with the high inter-annotator and model errors seen at these points; the landmark itself is anatomically ambiguous.
+- **Best landmarks:** Glabella (1.164 mm), Nasal Tip (1.272 mm), and Subnasale (1.315 mm) — well-defined midline points are the most reproducible.
+- **Rhinion** shows higher variability (std 1.742 mm, max 7.016 mm on m5) despite being a midline point — likely due to sensitivity to soft-tissue curvature.
+- The current best model (PT+Patch Floor, snap-mesh mean **2.140 mm**) is already **below** the intra-annotator error baseline of 2.263 mm, suggesting the model has effectively reached human-level consistency.
+
+
+---
+
+## 2026-04-08 (continued)
+
+### Activity: Crop vs Uncrop Evaluation on INTERRATER_FENG STL Files
+
+**Objective:** Determine whether the trained model can be applied to uncropped full-head STL scans, and quantify the accuracy degradation vs. the original cropped face-only NPY inputs.
+
+**Script:** scripts/testing/eval_feng_crop_vs_uncrop.py
+
+**Subject selection:**
+- 5 subjects from the seed=42 **test split** (unseen during training): F0010, M0009, M0021, M0030, M0036
+- 5 subjects from the **train split** (fill to 10): F0015, F0026, F0052, M0014, M0028
+- All 10 are the same physical patients appearing in both data/INTERRATER_FENG/ and data/pointcloud/
+
+**Two inference paths evaluated:**
+
+| Path | Input | Processing |
+|:-----|:------|:-----------|
+| **A — Cropped NPY** | data/pointcloud/<ID>/pointcloud_full.npy | Identical to training pipeline: centroid + std normalisation, mesh-uniform sampling to 16384 pts |
+| **B — Uncropped STL** | data/INTERRATER_FENG/<ID>_NE00WH_RAW___3Q_object.stl | Vertices extracted from STL, bbox-cropped using training cloud ±20 mm, then same normalisation + FPS |
+
+**Model:** joint_hybrid_pt_patch_floor_seed42_sigma0.04.pth  
+**Post-processing:** snap-to-surface (nearest point in the normalised face crop)  
+**GT:** 
+ose_landmarks.npy (last 9 of 21 nodes), evaluated in mm
+
+#### Per-Subject Results (snap-to-surface error, mm)
+
+| Subject | Split | A: Cropped NPY | B: Uncrop STL | Delta (B−A) |
+|:--------|:------|---------------:|--------------:|------------:|
+| F0010   | TEST  |          2.254 |        10.468 |      +8.214 |
+| M0009   | TEST  |          2.574 |         8.168 |      +5.595 |
+| M0021   | TEST  |          1.194 |        43.502 |     +42.308 |
+| M0030   | TEST  |          2.263 |         6.241 |      +3.978 |
+| M0036   | TEST  |          4.383 |         5.856 |      +1.473 |
+| F0015   | train |          2.150 |        13.077 |     +10.927 |
+| F0026   | train |          2.151 |        30.152 |     +28.002 |
+| F0052   | train |          2.413 |         7.149 |      +4.736 |
+| M0014   | train |          1.572 |        13.675 |     +12.103 |
+| M0028   | train |          1.198 |         5.768 |      +4.570 |
+| **MEAN (10)** |  | **2.215** | **14.406** | **+12.191** |
+| **MEAN (TEST only)** |  | **2.534** | **14.847** | **+12.314** |
+
+#### Per-Landmark Mean Error (mm, 10 subjects)
+
+| Landmark   | A: Cropped NPY | B: Uncrop STL | Delta (B−A) |
+|:-----------|---------------:|--------------:|------------:|
+| glabella   |          1.451 |        20.518 |     +19.067 |
+| nasion     |          1.569 |        17.248 |     +15.679 |
+| rhinion    |          2.154 |        11.013 |      +8.860 |
+| nasal_tip  |          1.793 |        14.584 |     +12.791 |
+| subnasale  |          1.723 |        13.873 |     +12.150 |
+| alare_r    |          0.875 |        13.118 |     +12.243 |
+| alare_l    |          1.453 |        12.113 |     +10.659 |
+| zygion_r   |          3.796 |        13.742 |      +9.946 |
+| zygion_l   |          5.122 |        13.442 |      +8.320 |
+| **OVERALL**| **2.215**      | **14.406**    |  **+12.191**|
+
+#### Coarse vs Snap-to-Surface Breakdown (mm, 10 subjects)
+
+| Landmark   | coarse A | snap A | coarse B | snap B |
+|:-----------|--------:|-------:|---------:|-------:|
+| glabella   |   4.386 |  1.451 |   16.440 | 20.518 |
+| nasion     |   3.822 |  1.569 |   14.238 | 17.248 |
+| rhinion    |   3.464 |  2.154 |   14.275 | 11.013 |
+| nasal_tip  |   4.036 |  1.793 |   13.848 | 14.584 |
+| subnasale  |   3.428 |  1.723 |   14.562 | 13.873 |
+| alare_r    |   4.176 |  0.875 |   14.125 | 13.118 |
+| alare_l    |   3.797 |  1.453 |   13.270 | 12.113 |
+| zygion_r   |   9.116 |  3.796 |   15.308 | 13.742 |
+| zygion_l   |   7.223 |  5.122 |   16.090 | 13.442 |
+| **OVERALL**| **4.828** | **2.215** | **14.684** | **14.406** |
+
+#### Key Findings
+
+1. **Path A (cropped NPY) = 2.215 mm** — consistent with previous holdout results (2.140 mm), confirming the evaluation pipeline is correct.
+
+2. **Path B (uncropped STL) = 14.406 mm** — approximately **6.5× worse** than Path A.  The model completely fails on uncropped inputs.
+
+3. **Root cause — normalisation mismatch:** The model was trained with centroid + std normalisation computed on face-only cropped clouds. The STL bbox-crop contains slightly different extent (chin, ear margin), shifting the centroid and altering the scale. In normalised space the face lands in the wrong position, so all predictions are displaced far from the GT.
+
+4. **Snap makes no difference on Path B:** coarse_B = 14.684 mm vs snap_B = 14.406 mm — essentially identical. The model's coarse predictions are so far off that snapping to the nearest surface point provides no meaningful refinement.  On Path A, snap reduces error by more than half (4.828 → 2.215 mm), confirming it relies on good coarse predictions.
+
+5. **M0021 extreme outlier (B = 43.5 mm):** The STL has a very wide field of view; the bbox crop retained many non-face vertices, pushing the computed centroid towards the ear region.
+
+6. **Conclusion:** The model is **not applicable** to uncropped STL inputs without a reliable face-crop step that exactly replicates the training normalisation frame. Options going forward:
+   - Register every new STL to a canonical face template to extract the crop region.
+   - Train the model on deliberately mis-centred / multi-scale augmentations.
+   - Add a fast pre-processing stage (e.g. nose-point heuristic or eye landmark detection) to anchor the crop before normalisation.

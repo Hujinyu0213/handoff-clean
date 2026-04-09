@@ -38,6 +38,151 @@ LANDMARK_ORDER = [
     "alare_r", "alare_l", "zygion_r", "zygion_l",
 ]
 
+APP_COLORS = {
+    "bg": "#f3f6fb",
+    "card": "#ffffff",
+    "card_alt": "#eef4ff",
+    "hero": "#1f3a5f",
+    "hero_accent": "#5aa0ff",
+    "text": "#1f2937",
+    "muted": "#667085",
+    "border": "#d7e2f0",
+    "accent": "#2f6fed",
+    "accent_hover": "#2559c9",
+    "success": "#1f9d55",
+    "danger": "#d14343",
+    "input_bg": "#fbfdff",
+    "log_bg": "#0f172a",
+    "log_fg": "#dbeafe",
+    "list_select": "#d9e8ff",
+}
+
+
+def setup_modern_ttk_theme(root: tk.Misc) -> ttk.Style:
+    root.configure(bg=APP_COLORS["bg"])
+    style = ttk.Style(root)
+    try:
+        style.theme_use("clam")
+    except Exception:
+        pass
+
+    style.configure(".", background=APP_COLORS["bg"], foreground=APP_COLORS["text"])
+    style.configure("App.TFrame", background=APP_COLORS["bg"])
+    style.configure("Card.TFrame", background=APP_COLORS["card"])
+    style.configure("Hero.TFrame", background=APP_COLORS["hero"])
+    style.configure(
+        "TLabelframe",
+        background=APP_COLORS["card"],
+        bordercolor=APP_COLORS["border"],
+        relief="solid",
+        borderwidth=1,
+    )
+    style.configure(
+        "TLabelframe.Label",
+        background=APP_COLORS["card"],
+        foreground=APP_COLORS["text"],
+        font=("Segoe UI", 10, "bold"),
+    )
+    style.configure("TLabel", background=APP_COLORS["card"], foreground=APP_COLORS["text"], font=("Segoe UI", 10))
+    style.configure("HeroTitle.TLabel", background=APP_COLORS["hero"], foreground="#ffffff", font=("Segoe UI Semibold", 18))
+    style.configure("HeroSub.TLabel", background=APP_COLORS["hero"], foreground="#d6e6ff", font=("Segoe UI", 10))
+    style.configure("SectionTitle.TLabel", background=APP_COLORS["card"], foreground=APP_COLORS["text"], font=("Segoe UI Semibold", 11))
+    style.configure("Muted.TLabel", background=APP_COLORS["card"], foreground=APP_COLORS["muted"], font=("Segoe UI", 9))
+    style.configure("Value.TLabel", background=APP_COLORS["card_alt"], foreground=APP_COLORS["accent"], font=("Segoe UI Semibold", 10))
+    style.configure("Status.TLabel", background=APP_COLORS["card_alt"], foreground=APP_COLORS["text"], font=("Segoe UI", 9))
+    style.configure("StatCard.TFrame", background=APP_COLORS["card_alt"])
+    style.configure("StatTitle.TLabel", background=APP_COLORS["card_alt"], foreground=APP_COLORS["muted"], font=("Segoe UI", 9))
+    style.configure("StatValue.TLabel", background=APP_COLORS["card_alt"], foreground=APP_COLORS["text"], font=("Segoe UI Semibold", 11))
+    style.configure("ToolLabel.TLabel", background=APP_COLORS["card"], foreground=APP_COLORS["muted"], font=("Segoe UI", 9))
+    style.configure(
+        "TEntry",
+        fieldbackground=APP_COLORS["input_bg"],
+        background=APP_COLORS["input_bg"],
+        bordercolor=APP_COLORS["border"],
+        lightcolor=APP_COLORS["border"],
+        darkcolor=APP_COLORS["border"],
+        padding=6,
+    )
+    style.configure(
+        "TButton",
+        background=APP_COLORS["card_alt"],
+        foreground=APP_COLORS["text"],
+        bordercolor=APP_COLORS["border"],
+        focusthickness=0,
+        padding=(10, 7),
+        font=("Segoe UI Semibold", 9),
+    )
+    style.map("TButton", background=[("active", "#e3edff")])
+    style.configure(
+        "Accent.TButton",
+        background=APP_COLORS["accent"],
+        foreground="#ffffff",
+        bordercolor=APP_COLORS["accent"],
+        padding=(12, 8),
+    )
+    style.map("Accent.TButton", background=[("active", APP_COLORS["accent_hover"])])
+    style.configure(
+        "Success.TButton",
+        background=APP_COLORS["success"],
+        foreground="#ffffff",
+        bordercolor=APP_COLORS["success"],
+        padding=(12, 8),
+    )
+    style.map("Success.TButton", background=[("active", "#18884a")])
+    style.configure(
+        "Danger.TButton",
+        background=APP_COLORS["danger"],
+        foreground="#ffffff",
+        bordercolor=APP_COLORS["danger"],
+        padding=(12, 8),
+    )
+    style.map("Danger.TButton", background=[("active", "#b23636")])
+    style.configure(
+        "Quiet.TButton",
+        background=APP_COLORS["card"],
+        foreground=APP_COLORS["text"],
+        bordercolor=APP_COLORS["border"],
+        padding=(10, 8),
+    )
+    style.map("Quiet.TButton", background=[("active", "#f6f9ff")])
+    style.configure("TCheckbutton", background=APP_COLORS["card"], foreground=APP_COLORS["text"], font=("Segoe UI", 9))
+    style.configure("TSeparator", background=APP_COLORS["border"])
+    return style
+
+
+def style_listbox(widget: tk.Listbox) -> None:
+    widget.configure(
+        bg=APP_COLORS["card"],
+        fg=APP_COLORS["text"],
+        selectbackground=APP_COLORS["list_select"],
+        selectforeground=APP_COLORS["text"],
+        highlightthickness=1,
+        highlightbackground=APP_COLORS["border"],
+        highlightcolor=APP_COLORS["accent"],
+        relief=tk.FLAT,
+        bd=0,
+        activestyle="none",
+        font=("Segoe UI", 10),
+    )
+
+
+def style_text_widget(widget: tk.Text) -> None:
+    widget.configure(
+        bg=APP_COLORS["log_bg"],
+        fg=APP_COLORS["log_fg"],
+        insertbackground="#ffffff",
+        selectbackground="#1d4ed8",
+        selectforeground="#ffffff",
+        relief=tk.FLAT,
+        bd=0,
+        highlightthickness=1,
+        highlightbackground=APP_COLORS["border"],
+        highlightcolor=APP_COLORS["accent"],
+        padx=10,
+        pady=8,
+        font=("Consolas", 10),
+    )
+
 
 def get_vtk_bindings():
     """
@@ -810,8 +955,10 @@ class PreviewPopupApp:
         self.root = root
         self.project_root = project_root
         self.sample = sample
+        setup_modern_ttk_theme(self.root)
         self.root.title(f"Preview Controls - {sample}")
-        self.root.geometry("620x360")
+        self.root.geometry("760x470")
+        self.root.minsize(700, 430)
 
         self.show_landmarks_var = tk.BooleanVar(value=any(show_map.values()) or bool(enabled_landmarks))
         self.show_pred_var = tk.BooleanVar(value=bool(show_map.get("pred", True)))
@@ -823,38 +970,41 @@ class PreviewPopupApp:
 
         self.render_process: subprocess.Popen | None = None
         self._rerender_job = None
-        self.status_var = tk.StringVar(value="准备打开渲染窗口...")
+        self.status_var = tk.StringVar(value="Preparing render window...")
 
         self._build_ui()
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         self.root.after(80, self._launch_render)
 
     def _build_ui(self):
-        top = ttk.Frame(self.root, padding=10)
-        top.pack(fill=tk.X)
-        ttk.Label(top, text=f"Sample: {self.sample}").pack(side=tk.LEFT)
-        ttk.Label(top, text=f"Project: {self.project_root}").pack(side=tk.LEFT, padx=(12, 0))
+        shell = ttk.Frame(self.root, padding=14, style="App.TFrame")
+        shell.pack(fill=tk.BOTH, expand=True)
 
-        note = ttk.LabelFrame(self.root, text="说明", padding=10)
-        note.pack(fill=tk.X, padx=10, pady=(0, 8))
+        hero = ttk.Frame(shell, padding=(16, 14), style="Hero.TFrame")
+        hero.pack(fill=tk.X, pady=(0, 10))
+        ttk.Label(hero, text=f"Preview Controls · {self.sample}", style="HeroTitle.TLabel").pack(anchor=tk.W)
+        ttk.Label(hero, text=f"Project root: {self.project_root}", style="HeroSub.TLabel").pack(anchor=tk.W, pady=(4, 0))
+
+        note = ttk.LabelFrame(shell, text="Notes", padding=12)
+        note.pack(fill=tk.X, pady=(0, 8))
         ttk.Label(
             note,
-            text="本窗口负责控制；实际 3D 渲染会在单独的 VTK 窗口中打开。修改勾选后会自动刷新该渲染窗口。",
+            text="This panel controls the preview. The actual 3D rendering opens in a separate VTK window and refreshes automatically when options change.",
             wraplength=560,
             justify=tk.LEFT,
         ).pack(anchor=tk.W)
 
-        toggles = ttk.LabelFrame(self.root, text="Landmark Layers", padding=10)
-        toggles.pack(fill=tk.X, padx=10, pady=(0, 8))
+        toggles = ttk.LabelFrame(shell, text="Landmark Layers", padding=12)
+        toggles.pack(fill=tk.X, pady=(0, 8))
         ttk.Checkbutton(toggles, text="Show Landmarks", variable=self.show_landmarks_var, command=self._schedule_rerender).pack(side=tk.LEFT)
         ttk.Separator(toggles, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=(10, 10))
         ttk.Checkbutton(toggles, text="Final", variable=self.show_pred_var, command=self._schedule_rerender).pack(side=tk.LEFT)
         ttk.Checkbutton(toggles, text="Snapped", variable=self.show_snapped_var, command=self._schedule_rerender).pack(side=tk.LEFT, padx=(8, 0))
         ttk.Checkbutton(toggles, text="GT", variable=self.show_gt_var, command=self._schedule_rerender).pack(side=tk.LEFT, padx=(8, 0))
 
-        landmark_box = ttk.LabelFrame(self.root, text="Specific Landmarks", padding=10)
-        landmark_box.pack(fill=tk.X, padx=10, pady=(0, 10))
-        ttk.Button(landmark_box, text="All", command=self._select_all).grid(row=0, column=0, sticky=tk.W)
+        landmark_box = ttk.LabelFrame(shell, text="Specific Landmarks", padding=12)
+        landmark_box.pack(fill=tk.X, pady=(0, 10))
+        ttk.Button(landmark_box, text="All", command=self._select_all, style="Accent.TButton").grid(row=0, column=0, sticky=tk.W)
         ttk.Button(landmark_box, text="None", command=self._clear_all).grid(row=0, column=1, sticky=tk.W, padx=(8, 0))
         for idx, lm in enumerate(LANDMARK_ORDER):
             row = 1 + idx // 3
@@ -866,11 +1016,11 @@ class PreviewPopupApp:
                 command=self._schedule_rerender,
             ).grid(row=row, column=col, sticky=tk.W, padx=(0, 14), pady=(6, 0))
 
-        actions = ttk.Frame(self.root, padding=(10, 0, 10, 10))
+        actions = ttk.Frame(shell, padding=(0, 0, 0, 4), style="App.TFrame")
         actions.pack(fill=tk.X)
-        ttk.Button(actions, text="Open / Refresh Render", command=self._launch_render).pack(side=tk.LEFT)
-        ttk.Button(actions, text="Close Render", command=self._stop_render_process).pack(side=tk.LEFT, padx=(8, 0))
-        ttk.Label(actions, textvariable=self.status_var).pack(side=tk.LEFT, padx=(12, 0))
+        ttk.Button(actions, text="Open / Refresh Render", command=self._launch_render, style="Accent.TButton").pack(side=tk.LEFT)
+        ttk.Button(actions, text="Close Render", command=self._stop_render_process, style="Danger.TButton").pack(side=tk.LEFT, padx=(8, 0))
+        ttk.Label(actions, textvariable=self.status_var, style="Status.TLabel").pack(side=tk.LEFT, padx=(12, 0), fill=tk.X, expand=True)
 
     def _get_enabled_landmarks(self) -> set[str]:
         if not self.show_landmarks_var.get():
@@ -927,7 +1077,7 @@ class PreviewPopupApp:
         proc = self.render_process
         self.render_process = None
         if proc is None:
-            self.status_var.set("渲染窗口已关闭")
+            self.status_var.set("Render window closed")
             return
         if proc.poll() is None:
             try:
@@ -938,7 +1088,7 @@ class PreviewPopupApp:
                     proc.kill()
                 except Exception:
                     pass
-        self.status_var.set("渲染窗口已关闭")
+            self.status_var.set("Render window closed")
 
     def _launch_render(self):
         self._rerender_job = None
@@ -946,9 +1096,9 @@ class PreviewPopupApp:
         cmd = self._build_render_cmd()
         try:
             self.render_process = subprocess.Popen(cmd, cwd=str(self.project_root))
-            self.status_var.set("渲染窗口已打开；修改勾选会自动刷新")
+            self.status_var.set("Render window open · changes refresh automatically")
         except Exception as e:
-            self.status_var.set(f"启动失败: {e}")
+            self.status_var.set(f"Launch failed: {e}")
             messagebox.showerror("Render failed", str(e))
 
     def _on_close(self):
@@ -1043,8 +1193,10 @@ def add_sample_scene(
 class TrainingResultVTKGui:
     def __init__(self, root: tk.Tk):
         self.root = root
+        setup_modern_ttk_theme(self.root)
         self.root.title("Training Result VTK Browser")
-        self.root.geometry("1180x700")
+        self.root.geometry("1360x860")
+        self.root.minsize(1220, 760)
 
         script_path = Path(__file__).resolve()
         default_project_root = script_path.parents[2]
@@ -1056,6 +1208,9 @@ class TrainingResultVTKGui:
         self.hybrid_model_var = tk.StringVar(
             value=pick_default_model_path(models_dir, "joint_hybrid_pt_patch_floor_seed42_sigma0.04.pth", "joint_hybrid_pt_patch_floor_*.pth")
         )
+        self.model_name_var = tk.StringVar(value=Path(self.hybrid_model_var.get()).name or "(none)")
+        self.viewer_mode_var = tk.StringVar(value="Embedded VTK")
+        self.landmark_source_var = tk.StringVar(value="No render yet")
         self.show_pred_var = tk.BooleanVar(value=True)
         self.show_snapped_var = tk.BooleanVar(value=True)
         self.show_gt_var = tk.BooleanVar(value=True)
@@ -1082,69 +1237,128 @@ class TrainingResultVTKGui:
         self._build_ui()
         self.refresh_lists()
 
+    def _build_stat_card(self, parent, title: str, text_var: tk.StringVar):
+        card = ttk.Frame(parent, padding=(12, 10), style="StatCard.TFrame")
+        card.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 8))
+        ttk.Label(card, text=title, style="StatTitle.TLabel").pack(anchor=tk.W)
+        ttk.Label(card, textvariable=text_var, style="StatValue.TLabel").pack(anchor=tk.W, pady=(4, 0))
+        return card
+
+    def _build_dataset_panel(self, parent, title: str, listbox_name: str, bind_callback):
+        box = ttk.LabelFrame(parent, text=title, padding=10)
+        box.pack(fill=tk.BOTH, expand=True, pady=(0, 10))
+        ttk.Label(box, text="Select a sample, then render, predict, or export.", style="Muted.TLabel").pack(anchor=tk.W, pady=(0, 6))
+        list_shell = ttk.Frame(box, style="Card.TFrame")
+        list_shell.pack(fill=tk.BOTH, expand=True)
+
+        scrollbar = ttk.Scrollbar(list_shell, orient=tk.VERTICAL)
+        listbox = tk.Listbox(
+            list_shell,
+            width=38,
+            height=16,
+            exportselection=False,
+            yscrollcommand=scrollbar.set,
+        )
+        scrollbar.config(command=listbox.yview)
+        style_listbox(listbox)
+        listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+        listbox.bind("<<ListboxSelect>>", bind_callback)
+        listbox.bind("<Enter>", lambda _e, lb=listbox: lb.focus_set())
+        setattr(self, listbox_name, listbox)
+        return listbox
+
     def _build_ui(self):
-        top = ttk.Frame(self.root, padding=10)
-        top.pack(fill=tk.X)
+        shell = ttk.Frame(self.root, padding=14, style="App.TFrame")
+        shell.pack(fill=tk.BOTH, expand=True)
 
-        ttk.Label(top, text="Project root:").pack(side=tk.LEFT)
-        ttk.Entry(top, textvariable=self.project_root_var, width=85).pack(side=tk.LEFT, padx=6)
-        ttk.Label(top, text="Seed:").pack(side=tk.LEFT, padx=(8, 2))
-        ttk.Entry(top, textvariable=self.seed_var, width=8).pack(side=tk.LEFT)
-        ttk.Checkbutton(top, text="Debug", variable=self.debug_var).pack(side=tk.LEFT, padx=(10, 0))
-        ttk.Button(top, text="Refresh Split", command=self.refresh_lists).pack(side=tk.LEFT, padx=8)
+        hero = ttk.Frame(shell, padding=(18, 16), style="Hero.TFrame")
+        hero.pack(fill=tk.X, pady=(0, 12))
+        ttk.Label(hero, text="Training Result VTK Browser", style="HeroTitle.TLabel").pack(anchor=tk.W)
+        ttk.Label(
+            hero,
+            text="Browse train/test samples, run single-sample inference, and inspect landmark outputs in a polished VTK workspace.",
+            style="HeroSub.TLabel",
+        ).pack(anchor=tk.W, pady=(4, 0))
 
-        body = ttk.Frame(self.root, padding=(10, 0, 10, 10))
+        stat_row = ttk.Frame(shell, padding=(0, 0, 0, 8), style="App.TFrame")
+        stat_row.pack(fill=tk.X)
+        self._build_stat_card(stat_row, "Selected Sample", self.selected_sample_var)
+        self._build_stat_card(stat_row, "Viewer Mode", self.viewer_mode_var)
+        last_card = self._build_stat_card(stat_row, "Landmark Source", self.landmark_source_var)
+        last_card.pack_configure(padx=(0, 0))
+
+        toolbar = ttk.Frame(shell, padding=12, style="Card.TFrame")
+        toolbar.pack(fill=tk.X, pady=(0, 12))
+        toolbar.columnconfigure(1, weight=1)
+        ttk.Label(toolbar, text="Project Root", style="SectionTitle.TLabel").grid(row=0, column=0, sticky=tk.W)
+        ttk.Entry(toolbar, textvariable=self.project_root_var).grid(row=0, column=1, sticky=tk.EW, padx=(10, 10))
+        ttk.Label(toolbar, text="Seed", style="SectionTitle.TLabel").grid(row=0, column=2, sticky=tk.W)
+        ttk.Entry(toolbar, textvariable=self.seed_var, width=8).grid(row=0, column=3, sticky=tk.W, padx=(8, 10))
+        ttk.Checkbutton(toolbar, text="Debug", variable=self.debug_var).grid(row=0, column=4, sticky=tk.W, padx=(0, 10))
+        ttk.Button(toolbar, text="Refresh Split", command=self.refresh_lists, style="Accent.TButton").grid(row=0, column=5, sticky=tk.E)
+        ttk.Label(toolbar, text="Model File", style="ToolLabel.TLabel").grid(row=1, column=0, sticky=tk.W, pady=(10, 0))
+        ttk.Label(toolbar, textvariable=self.model_name_var, style="Value.TLabel").grid(row=1, column=1, sticky=tk.W, padx=(10, 0), pady=(10, 0))
+
+        body = ttk.Frame(shell, style="App.TFrame")
         body.pack(fill=tk.BOTH, expand=True)
 
-        sidebar = ttk.Frame(body)
+        sidebar = ttk.Frame(body, padding=12, style="Card.TFrame")
         sidebar.pack(side=tk.LEFT, fill=tk.Y)
+        ttk.Label(sidebar, text="Datasets", style="SectionTitle.TLabel").pack(anchor=tk.W)
+        ttk.Label(sidebar, text="Quickly switch between train and test samples.", style="Muted.TLabel").pack(anchor=tk.W, pady=(2, 10))
+        self._build_dataset_panel(sidebar, "Test Set", "test_list", self.on_select_test)
+        self._build_dataset_panel(sidebar, "Train Set", "train_list", self.on_select_train)
 
-        ttk.Label(sidebar, text="Test Set").pack(anchor=tk.W)
-        self.test_list = tk.Listbox(sidebar, width=42, height=18, exportselection=False)
-        self.test_list.pack(fill=tk.BOTH, expand=False)
-        self.test_list.bind("<<ListboxSelect>>", self.on_select_test)
+        main = ttk.Frame(body, padding=(12, 0, 0, 0), style="App.TFrame")
+        main.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
-        ttk.Label(sidebar, text="Train Set").pack(anchor=tk.W, pady=(10, 0))
-        self.train_list = tk.Listbox(sidebar, width=42, height=18, exportselection=False)
-        self.train_list.pack(fill=tk.BOTH, expand=False)
-        self.train_list.bind("<<ListboxSelect>>", self.on_select_train)
-
-        main = ttk.Frame(body)
-        main.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(14, 0))
-
-        info = ttk.LabelFrame(main, text="Selection", padding=10)
+        info = ttk.LabelFrame(main, text="Selection", padding=12)
         info.pack(fill=tk.X)
-        ttk.Label(info, text="Sample:").grid(row=0, column=0, sticky=tk.W)
-        ttk.Label(info, textvariable=self.selected_sample_var).grid(row=0, column=1, sticky=tk.W, padx=(8, 0))
-        ttk.Label(info, text="Split:").grid(row=1, column=0, sticky=tk.W, pady=(6, 0))
-        ttk.Label(info, textvariable=self.selected_split_var).grid(row=1, column=1, sticky=tk.W, padx=(8, 0), pady=(6, 0))
+        info.columnconfigure(1, weight=1)
+        ttk.Label(info, text="Sample", style="SectionTitle.TLabel").grid(row=0, column=0, sticky=tk.W)
+        ttk.Label(info, textvariable=self.selected_sample_var, style="Value.TLabel").grid(row=0, column=1, sticky=tk.W, padx=(10, 0))
+        ttk.Label(info, text="Split", style="SectionTitle.TLabel").grid(row=0, column=2, sticky=tk.W, padx=(20, 0))
+        ttk.Label(info, textvariable=self.selected_split_var, style="Value.TLabel").grid(row=0, column=3, sticky=tk.W, padx=(10, 0))
+        ttk.Label(info, text="Once a sample is selected, you can preview, predict, or export from the action panel below.", style="Muted.TLabel").grid(row=1, column=0, columnspan=4, sticky=tk.W, pady=(8, 0))
 
-        hybrid_box = ttk.LabelFrame(main, text="Model Path (Hybrid PT+Patch Floor, 1 file)", padding=10)
-        hybrid_box.pack(fill=tk.X, pady=(8, 0))
-        ttk.Label(hybrid_box, text="Hybrid model (.pth):").grid(row=0, column=0, sticky=tk.W)
-        ttk.Entry(hybrid_box, textvariable=self.hybrid_model_var, width=84).grid(row=0, column=1, sticky=tk.W, padx=(8, 0))
-        ttk.Button(hybrid_box, text="Browse...", command=self.browse_hybrid_model).grid(row=0, column=2, sticky=tk.W, padx=(8, 0))
-        ttk.Label(hybrid_box, text="Single unified checkpoint (UnifiedCoarseFineNet). Best model: joint_hybrid_pt_patch_floor_seed42_sigma0.04.pth").grid(row=1, column=0, columnspan=3, sticky=tk.W, pady=(6, 0))
+        action_bar = ttk.LabelFrame(main, text="Quick Actions", padding=12)
+        action_bar.pack(fill=tk.X, pady=(10, 0))
+        ttk.Button(action_bar, text="Render in GUI", command=self.view_selected, style="Accent.TButton").pack(side=tk.LEFT)
+        ttk.Button(action_bar, text="Predict (Hybrid PT+Patch)", command=self.predict_selected_hybrid, style="Success.TButton").pack(side=tk.LEFT, padx=(8, 0))
+        ttk.Button(action_bar, text="Export VTK (.vtp)", command=self.export_selected, style="Quiet.TButton").pack(side=tk.LEFT, padx=(8, 0))
 
-        actions = ttk.LabelFrame(main, text="Actions", padding=10)
-        actions.pack(fill=tk.X, pady=(10, 0))
-        ttk.Button(actions, text="Export VTK (.vtp)", command=self.export_selected).pack(side=tk.LEFT)
-        ttk.Button(actions, text="Render in GUI", command=self.view_selected).pack(side=tk.LEFT, padx=(8, 0))
-        ttk.Button(actions, text="Predict (Hybrid PT+Patch)", command=self.predict_selected_hybrid).pack(side=tk.LEFT, padx=(8, 0))
+        hybrid_box = ttk.LabelFrame(main, text="Model Path · Hybrid PT+Patch Floor", padding=12)
+        hybrid_box.pack(fill=tk.X, pady=(10, 0))
+        hybrid_box.columnconfigure(1, weight=1)
+        ttk.Label(hybrid_box, text="Hybrid model (.pth)", style="SectionTitle.TLabel").grid(row=0, column=0, sticky=tk.W)
+        ttk.Entry(hybrid_box, textvariable=self.hybrid_model_var).grid(row=0, column=1, sticky=tk.EW, padx=(10, 10))
+        ttk.Button(hybrid_box, text="Browse...", command=self.browse_hybrid_model, style="Quiet.TButton").grid(row=0, column=2, sticky=tk.W)
+        ttk.Label(
+            hybrid_box,
+            text="Single unified checkpoint (UnifiedCoarseFineNet). Recommended: joint_hybrid_pt_patch_floor_seed42_sigma0.04.pth",
+            style="Muted.TLabel",
+        ).grid(row=1, column=0, columnspan=3, sticky=tk.W, pady=(8, 0))
 
-        toggles = ttk.LabelFrame(main, text="Landmark Layers", padding=10)
-        # toggles will be packed AFTER viewer — see below
+        viewer = ttk.LabelFrame(main, text="Embedded VTK View", padding=8)
+        viewer.pack(fill=tk.BOTH, expand=True, pady=(10, 0))
+        self._init_embedded_vtk(viewer)
 
+        controls_row = ttk.Frame(main, style="App.TFrame")
+        controls_row.pack(fill=tk.X, pady=(10, 0))
+
+        toggles = ttk.LabelFrame(controls_row, text="Landmark Layers", padding=12)
+        toggles.pack(side=tk.LEFT, fill=tk.X, expand=True)
         ttk.Checkbutton(toggles, text="Show Landmarks", variable=self.show_landmarks_var, command=self.rerender_selected_if_any).pack(side=tk.LEFT)
         ttk.Separator(toggles, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=(10, 10))
         ttk.Checkbutton(toggles, text="Final", variable=self.show_pred_var, command=self.rerender_selected_if_any).pack(side=tk.LEFT)
         ttk.Checkbutton(toggles, text="Snapped", variable=self.show_snapped_var, command=self.rerender_selected_if_any).pack(side=tk.LEFT, padx=(8, 0))
         ttk.Checkbutton(toggles, text="GT", variable=self.show_gt_var, command=self.rerender_selected_if_any).pack(side=tk.LEFT, padx=(8, 0))
 
-        landmark_box = ttk.LabelFrame(main, text="Specific Landmarks", padding=10)
-        # landmark_box will be packed AFTER viewer — see below
-        ttk.Button(landmark_box, text="All", command=self.select_all_landmarks).grid(row=0, column=0, sticky=tk.W)
-        ttk.Button(landmark_box, text="None", command=self.clear_all_landmarks).grid(row=0, column=1, sticky=tk.W, padx=(8, 0))
+        landmark_box = ttk.LabelFrame(controls_row, text="Specific Landmarks", padding=12)
+        landmark_box.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(10, 0))
+        ttk.Button(landmark_box, text="All", command=self.select_all_landmarks, style="Accent.TButton").grid(row=0, column=0, sticky=tk.W)
+        ttk.Button(landmark_box, text="None", command=self.clear_all_landmarks, style="Quiet.TButton").grid(row=0, column=1, sticky=tk.W, padx=(8, 0))
         for idx, lm in enumerate(LANDMARK_ORDER):
             row = 1 + idx // 3
             col = idx % 3
@@ -1155,18 +1369,13 @@ class TrainingResultVTKGui:
                 command=self.rerender_selected_if_any,
             ).grid(row=row, column=col, sticky=tk.W, padx=(0, 14), pady=(6, 0))
 
-        self.log_text = tk.Text(main, height=6, wrap=tk.WORD)
-        self.log_text.pack(fill=tk.BOTH, expand=False, pady=(10, 0))
+        log_box = ttk.LabelFrame(main, text="Activity Log", padding=8)
+        log_box.pack(fill=tk.BOTH, expand=False, pady=(10, 0))
+        self.log_text = tk.Text(log_box, height=7, wrap=tk.WORD)
+        style_text_widget(self.log_text)
+        self.log_text.pack(fill=tk.BOTH, expand=True)
         self.log("Ready.")
         self.log(f"Python: {sys.executable}")
-
-        viewer = ttk.LabelFrame(main, text="Embedded VTK View", padding=6)
-        viewer.pack(fill=tk.BOTH, expand=True, pady=(8, 0))
-        self._init_embedded_vtk(viewer)
-
-        # Landmark controls placed AFTER the viewer so they are visible below the render area
-        toggles.pack(fill=tk.X, pady=(8, 0))
-        landmark_box.pack(fill=tk.X, pady=(4, 0))
 
         if self._log_buffer:
             for msg in self._log_buffer:
@@ -1214,6 +1423,7 @@ class TrainingResultVTKGui:
         )
         if path:
             self.hybrid_model_var.set(path)
+            self.model_name_var.set(Path(path).name)
 
     def predict_selected_hybrid(self):
         sample = self.get_selected_sample()
@@ -1296,6 +1506,7 @@ class TrainingResultVTKGui:
 
         self.selected_sample_var.set("(none)")
         self.selected_split_var.set("-")
+        self.landmark_source_var.set("No render yet")
         self.log(f"Loaded {len(self.sample_names)} samples | train={len(self.train_names)} test={len(self.test_names)} | seed={seed}")
 
     def on_select_test(self, _event=None):
@@ -1306,6 +1517,7 @@ class TrainingResultVTKGui:
         sample = self.test_list.get(sel[0])
         self.selected_sample_var.set(sample)
         self.selected_split_var.set("test")
+        self.landmark_source_var.set("Awaiting render")
 
     def on_select_train(self, _event=None):
         sel = self.train_list.curselection()
@@ -1315,6 +1527,7 @@ class TrainingResultVTKGui:
         sample = self.train_list.get(sel[0])
         self.selected_sample_var.set(sample)
         self.selected_split_var.set("train")
+        self.landmark_source_var.set("Awaiting render")
 
     def export_selected(self):
         sample = self.get_selected_sample()
@@ -1350,12 +1563,14 @@ class TrainingResultVTKGui:
             self.vtk_interactor.Initialize()
             self.vtk_render_window.Render()
             self.embedded_vtk_available = True
+            self.viewer_mode_var.set("Embedded VTK")
         except Exception as e:
             self.vtk_widget = None
             self.vtk_renderer = None
             self.vtk_render_window = None
             self.vtk_interactor = None
             self.embedded_vtk_available = False
+            self.viewer_mode_var.set("Popup Renderer")
             self.log(f"[warn] embedded VTK init failed, fallback to popup renderer: {e}")
             ttk.Label(parent, text="Embedded VTK unavailable on this environment; using popup renderer fallback.").pack(anchor=tk.W)
 
@@ -1400,6 +1615,8 @@ class TrainingResultVTKGui:
             cmd.append("--debug")
         try:
             subprocess.Popen(cmd)
+            self.viewer_mode_var.set("Popup Renderer")
+            self.landmark_source_var.set("Popup preview opened")
             self.log(
                 f"[view] embedded unavailable; launched popup preview for {sample} "
                 f"| enabled_landmarks={len(enabled_landmarks)}"
@@ -1442,6 +1659,8 @@ class TrainingResultVTKGui:
                 enabled_landmarks=self.get_enabled_landmarks(),
             )
             self.last_landmark_source = source_dir
+            self.viewer_mode_var.set("Embedded VTK")
+            self.landmark_source_var.set(Path(source_dir).name if source_dir else "None")
             if reset_camera:
                 self.vtk_renderer.ResetCamera()
             self.vtk_render_window.Render()
