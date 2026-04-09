@@ -5021,3 +5021,61 @@ ose_landmarks.npy (last 9 of 21 nodes), evaluated in mm
    - Register every new STL to a canonical face template to extract the crop region.
    - Train the model on deliberately mis-centred / multi-scale augmentations.
    - Add a fast pre-processing stage (e.g. nose-point heuristic or eye landmark detection) to anchor the crop before normalisation.
+
+---
+
+### Activity: No-Retrain Adaptation Test for Uncropped STL Inputs
+
+**Objective:** Test whether the current trained model can be adapted to uncropped STL scans **without retraining**, using only test-time preprocessing.
+
+**Script:** `scripts/testing/eval_feng_recrop_adaptation.py`
+
+**Method:**
+- **A — Cropped NPY:** original cropped training-format input
+- **B — Current STL pipeline:** uncropped STL → bbox crop → centroid/std normalisation
+- **C — No-retrain recrop adaptation:** run B once, use first-pass predicted landmarks to define a tighter face crop, renormalise, then run the same model again
+
+#### Per-Subject Mean Error (mm)
+
+| Subject | Split | A | B | C | B-A | C-B | C-A |
+|:--------|:------|--:|--:|--:|---:|---:|---:|
+| F0010 | TEST | 2.685 | 10.373 | 10.089 | 7.688 | -0.284 | 7.404 |
+| M0009 | TEST | 2.395 | 8.007 | 7.828 | 5.612 | -0.178 | 5.434 |
+| M0021 | TEST | 1.210 | 43.502 | 44.713 | 42.293 | +1.211 | 43.503 |
+| M0030 | TEST | 1.496 | 6.241 | 6.010 | 4.744 | -0.230 | 4.514 |
+| M0036 | TEST | 3.671 | 5.856 | 5.642 | 2.185 | -0.214 | 1.971 |
+| F0015 | train | 1.791 | 13.077 | 13.097 | 11.286 | +0.021 | 11.307 |
+| F0026 | train | 2.051 | 30.384 | 29.921 | 28.332 | -0.462 | 27.870 |
+| F0052 | train | 1.702 | 7.424 | 7.451 | 5.722 | +0.027 | 5.749 |
+| M0014 | train | 1.957 | 14.157 | 14.514 | 12.200 | +0.357 | 12.557 |
+| M0028 | train | 1.765 | 5.523 | 5.101 | 3.758 | -0.423 | 3.335 |
+| **MEAN (10)** |  | **2.072** | **14.454** | **14.437** | **12.382** | **-0.018** | **12.364** |
+| **MEAN (TEST only)** |  | **2.291** | **14.796** | **14.857** | **12.504** | **+0.061** | **12.565** |
+
+#### Per-Landmark Mean Error (mm, 10 subjects)
+
+| Landmark | A | B | C |
+|:---------|--:|--:|--:|
+| glabella | 1.854 | 20.702 | 20.791 |
+| nasion | 1.119 | 17.248 | 15.395 |
+| rhinion | 3.541 | 11.013 | 12.715 |
+| nasal_tip | 1.208 | 14.499 | 15.423 |
+| subnasale | 0.938 | 13.873 | 14.572 |
+| alare_r | 1.016 | 13.118 | 12.891 |
+| alare_l | 1.395 | 12.113 | 12.428 |
+| zygion_r | 3.998 | 13.647 | 13.377 |
+| zygion_l | 3.583 | 13.876 | 12.340 |
+
+#### Key Findings
+
+1. **The no-retrain adaptation did not solve the problem.** Overall error changed from **14.454 mm** (current STL pipeline) to **14.437 mm** (recrop adaptation), which is effectively **no improvement**.
+
+2. **Why uncropped examples fail:** the model was trained on **face-only cropped point clouds**, and its input normalisation uses the **crop centroid** and **crop standard deviation**. Once extra head geometry is included—even after a rough bbox crop—the centroid shifts and the scale changes. That means the face is presented to the network in a different normalized coordinate frame than the one seen during training.
+
+3. **Why the recrop trick does not rescue it:** the first-pass predictions from the uncropped STL are already biased by the wrong normalisation frame. Using those biased predictions to define a second crop mostly reproduces the same mistake, so the second pass cannot meaningfully recover.
+
+4. **This is a preprocessing/domain-shift problem, not a minor model-calibration problem.** The weights themselves are not slightly off; the input frame is wrong before inference starts.
+
+5. **Practical conclusion:** without retraining the full model, the only realistic path is to add a **stronger pre-alignment / canonical face-crop stage** before inference. A simple test-time recrop is insufficient.
+
+6. **Recommended next step (no full retrain):** build a rigid/template-based STL alignment or another stable face-anchor step, then feed the aligned crop into the existing model unchanged.
