@@ -1,337 +1,437 @@
 """
-PointNet++ 回归训练（K折 + 数据增强 + FPS）
-- 使用 PointNet2RegMSG (MSG) 输出 27 维
-- FPS 采样 8192 点；仅训练阶段做旋转/缩放/平移/抖动
-- 5 折交叉验证，保存每折最佳 + 整体最佳
+PointNet++ Regression Baseline — K-Fold + Patient-Based Split
+==============================================================
+Architecture : PointNet2RegMSG (MSG), output_dim = 27 (9 landmarks × 3)
+Data         : data/pointcloud/<sample>/pointcloud_full.npy
+               data/pointcloud/<sample>/nose_landmarks.npy  (last 9 of 21)
+               data/pointcloud/<sample>/triangles.npy        (optional, for mesh-uniform sampling)
+Preprocessing: PC centroid + std normalisation (same as all recent scripts)
+Sampling     : mesh-uniform to 16 384 pts (fallback: GPU FPS)
+Split        : patient-based 80/20 train/test  — extracts patient-ID from folder
+               name prefix so that both scans of one patient always land in the
+               same partition (no data leakage).
+K-Fold       : 5-fold CV on patient level within the 80 % train pool.
+Loss         : SmoothL1
+Metric       : per-landmark & overall L2 error in mm (unscaled)
 """
+
 import os
 import sys
 import json
 import copy
+import shutil
 import numpy as np
-import pandas as pd
 import torch
 import torch.nn as nn
+from collections import defaultdict
 from torch.utils.data import TensorDataset, DataLoader
 from sklearn.model_selection import KFold
 from tqdm import tqdm
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-ROOT_DIR = os.path.dirname(os.path.dirname(BASE_DIR))
-UTILS_DIR = os.path.join(ROOT_DIR, "scripts", "utils")
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
+# ── Paths ─────────────────────────────────────────────────────────────────────
+BASE_DIR   = os.path.dirname(os.path.abspath(__file__))
+ROOT_DIR   = os.path.dirname(os.path.dirname(BASE_DIR))
+UTILS_DIR  = os.path.join(ROOT_DIR, "scripts", "utils")
 MODELS_DIR = os.path.join(ROOT_DIR, "models")
-for p in (ROOT_DIR, UTILS_DIR, MODELS_DIR):
+for p in (ROOT_DIR, UTILS_DIR, MODELS_DIR, BASE_DIR):
     if p not in sys.path:
         sys.path.insert(0, p)
 
+# Import shared data-loading utilities (same preprocessing as all recent scripts)
+import train_heatmap_joint_flip_v3 as base
+
 from pointnet2_reg import PointNet2RegMSG
-from pointnet2_ops.pointnet2_utils import furthest_point_sample
 
-EXPORT_ROOT = os.path.join(ROOT_DIR, 'data', 'pointcloud')
-LABELS_FILE = os.path.join(ROOT_DIR, 'results', 'labels.csv')
-PROJECTS_LIST_FILE = os.path.join(ROOT_DIR, 'results', 'valid_projects.txt')
+# ── Hyper-parameters ──────────────────────────────────────────────────────────
+NUM_LANDMARKS  = 9
+OUTPUT_DIM     = NUM_LANDMARKS * 3   # 27
+LANDMARK_NAMES = base.LANDMARK_NAMES  # ['glabella', 'nasion', ...]
 
-NUM_TARGET_POINTS = 9
-OUTPUT_DIM = NUM_TARGET_POINTS * 3
-MAX_POINTS = 8192
-K_FOLDS = 5
-RANDOM_SEED = 42
+K_FOLDS        = 5
+RANDOM_SEED    = 42
+TEST_FRACTION  = 0.20   # patient-level 80/20 split
 
-# 超参（温和版）
-BATCH_SIZE = 8
-NUM_EPOCHS = 220
-LEARNING_RATE = 0.001
-LR_DECAY_STEP = 80
+BATCH_SIZE     = 8
+NUM_EPOCHS     = 220
+LEARNING_RATE  = 0.001
+LR_DECAY_STEP  = 80
 LR_DECAY_GAMMA = 0.7
-DROPOUT_RATE = 0.35
+DROPOUT_RATE   = 0.35
 
-device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-print(f"🖥️  device: {device}")
+# Determinism
+os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+torch.backends.cudnn.deterministic = True
+torch.backends.cudnn.benchmark     = False
+try:
+    torch.use_deterministic_algorithms(True, warn_only=True)
+except TypeError:
+    torch.use_deterministic_algorithms(True)
+
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+print(f"device: {device}")
 
 
-def farthest_point_sampling(points_np, n_samples):
-    """Use PointNet2's GPU-accelerated FPS instead of CPU version."""
-    points_t = torch.from_numpy(points_np).float().unsqueeze(0)  # (1, N, 3)
-    idx = furthest_point_sample(points_t, n_samples)  # (1, n_samples)
-    return points_np[idx[0].cpu().numpy()]
+# ══════════════════════════════════════════════════════════════════════════════
+# Patient-based split helpers
+# ══════════════════════════════════════════════════════════════════════════════
+
+def patient_id_from_name(folder_name: str) -> str:
+    """
+    Extract patient ID (first token before first underscore).
+    e.g.  'F001_NE00WH_F3D_THIBAULT'    -> 'F001'
+          'F001_NE00WH_F3D_THIBAULT_HA' -> 'F001'
+    """
+    return folder_name.split("_")[0]
 
 
-def augment(pc, label):
-    theta = np.random.uniform(-np.pi/12, np.pi/12)
-    cos_t, sin_t = np.cos(theta), np.sin(theta)
-    rot = np.array([[cos_t, -sin_t, 0], [sin_t, cos_t, 0], [0, 0, 1]], dtype=np.float32)
-    pc = pc @ rot.T
-    label_r = label.reshape(NUM_TARGET_POINTS, 3) @ rot.T
+def patient_based_split(names, test_fraction=0.20, seed=42):
+    """
+    Split sample indices so that all scans of a patient go to the
+    same partition.  Returns (train_indices, test_indices).
+    """
+    # Map patient -> list of sample indices
+    patient_to_idx = defaultdict(list)
+    for i, name in enumerate(names):
+        pid = patient_id_from_name(name)
+        patient_to_idx[pid].append(i)
 
-    scale = np.random.uniform(0.95, 1.05)
-    pc *= scale
-    label_r *= scale
+    patients = sorted(patient_to_idx.keys())
+    rng = np.random.RandomState(seed)
+    rng.shuffle(patients)
 
-    shift = np.random.uniform(-0.02, 0.02, size=(1, 3))
-    pc += shift
-    label_r += shift
+    n_test_patients = max(1, int(len(patients) * test_fraction))
+    test_patients  = set(patients[:n_test_patients])
+    train_patients = set(patients[n_test_patients:])
 
-    jitter = np.random.normal(0, 0.005, size=pc.shape).astype(np.float32)
-    pc += jitter
+    train_idx, test_idx = [], []
+    for pid in patients:
+        if pid in test_patients:
+            test_idx.extend(patient_to_idx[pid])
+        else:
+            train_idx.extend(patient_to_idx[pid])
 
-    return pc, label_r.flatten()
+    return np.array(sorted(train_idx)), np.array(sorted(test_idx))
 
+
+def patient_kfold(names_subset, indices_subset, k=5, seed=42):
+    """
+    K-Fold on the *patient* level over a subset of samples.
+    Yields (fold_train_indices, fold_val_indices) as positions into indices_subset.
+    """
+    patient_to_local = defaultdict(list)
+    for local_i, global_i in enumerate(indices_subset):
+        pid = patient_id_from_name(names_subset[global_i])
+        patient_to_local[pid].append(local_i)
+
+    patients = sorted(patient_to_local.keys())
+    kf = KFold(n_splits=k, shuffle=True, random_state=seed)
+
+    for tr_pats, val_pats in kf.split(patients):
+        tr_local, val_local = [], []
+        for p_i in tr_pats:
+            tr_local.extend(patient_to_local[patients[p_i]])
+        for p_i in val_pats:
+            val_local.extend(patient_to_local[patients[p_i]])
+        yield np.array(tr_local), np.array(val_local)
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Augmentation (vectorised, on CPU tensors)
+# Input : batch_pc  (B, 3, N), batch_lbl (B, 9, 3)
+# Output: same shapes
+# ══════════════════════════════════════════════════════════════════════════════
 
 def augment_batch(batch_pc, batch_lbl):
-    """Vectorized augmentation on torch tensors (CPU)."""
-    # batch_pc: (B, 3, N), batch_lbl: (B, 27)
     B, _, N = batch_pc.shape
-    device_local = batch_pc.device
+    dev = batch_pc.device
 
-    theta = (torch.rand(B, 1, 1, device=device_local) * (2 * np.pi / 12) - (np.pi / 12))
+    # Random Z-axis rotation ±15°
+    theta = torch.rand(B, device=dev) * (2 * np.pi / 12) - (np.pi / 12)
     cos_t = torch.cos(theta)
     sin_t = torch.sin(theta)
-    rot = torch.zeros(B, 3, 3, device=device_local)
-    rot[:, 0, 0] = cos_t.squeeze(-1)
-    rot[:, 0, 1] = -sin_t.squeeze(-1)
-    rot[:, 1, 0] = sin_t.squeeze(-1)
-    rot[:, 1, 1] = cos_t.squeeze(-1)
+    rot = torch.zeros(B, 3, 3, device=dev)
+    rot[:, 0, 0] = cos_t
+    rot[:, 0, 1] = -sin_t
+    rot[:, 1, 0] = sin_t
+    rot[:, 1, 1] = cos_t
     rot[:, 2, 2] = 1.0
 
-    pc_t = batch_pc.transpose(1, 2)  # (B, N, 3)
-    pc_rot = torch.bmm(pc_t, rot)    # (B, N, 3)
+    pc_t  = batch_pc.transpose(1, 2)            # (B, N, 3)
+    pc_r  = torch.bmm(pc_t, rot)                # (B, N, 3)
+    lbl_r = torch.bmm(batch_lbl, rot)           # (B, 9, 3)
 
-    lbl = batch_lbl.view(B, NUM_TARGET_POINTS, 3)
-    lbl_rot = torch.bmm(lbl, rot)
+    # Random uniform scale 0.95–1.05
+    scale = torch.rand(B, 1, 1, device=dev) * 0.10 + 0.95
+    pc_r  = pc_r  * scale
+    lbl_r = lbl_r * scale
 
-    scale = torch.rand(B, 1, 1, device=device_local) * 0.1 + 0.95
-    pc_rot = pc_rot * scale
-    lbl_rot = lbl_rot * scale
+    # Random translation ±0.02 (normalised units)
+    shift = (torch.rand(B, 1, 3, device=dev) * 0.04) - 0.02
+    pc_r  = pc_r  + shift
+    lbl_r = lbl_r + shift
 
-    shift = (torch.rand(B, 1, 3, device=device_local) * 0.04) - 0.02
-    pc_rot = pc_rot + shift
-    lbl_rot = lbl_rot + shift
+    # Gaussian jitter on points
+    pc_r  = pc_r  + torch.randn(B, N, 3, device=dev) * 0.005
 
-    jitter = torch.randn(B, N, 3, device=device_local) * 0.005
-    pc_rot = pc_rot + jitter
-
-    pc_out = pc_rot.transpose(1, 2)  # back to (B, 3, N)
-    lbl_out = lbl_rot.view(B, -1)
-    return pc_out, lbl_out
+    return pc_r.transpose(1, 2), lbl_r          # (B,3,N), (B,9,3)
 
 
-def load_data():
-    with open(PROJECTS_LIST_FILE, 'r', encoding='utf-8') as f:
-        project_names = [ln.strip() for ln in f if ln.strip()]
-    labels_df = pd.read_csv(LABELS_FILE, header=None)
-    labels_np = labels_df.values.astype(np.float32)
+# ── Left-right flip augmentation (optional, prob=0.2) ─────────────────────
+def maybe_flip(batch_pc, batch_lbl, prob=0.2):
+    """Randomly flip along X axis; used as additional augment."""
+    B = batch_pc.size(0)
+    mask = (torch.rand(B) < prob).to(batch_pc.device)
+    flip = torch.ones(3, device=batch_pc.device)
+    flip[0] = -1.0
+    for b in range(B):
+        if mask[b]:
+            batch_pc[b, 0, :] *= -1
+            batch_lbl[b, :, 0] *= -1
+    return batch_pc, batch_lbl
 
-    feats, labels = [], []
-    for i, name in enumerate(project_names):
-        pc_path = os.path.join(EXPORT_ROOT, name, "pointcloud_full.npy")
-        if not os.path.exists(pc_path):
-            continue
-        pc = np.load(pc_path).astype(np.float32)
-        if pc.shape[0] == 0:
-            continue
 
-        label = labels_np[i].reshape(NUM_TARGET_POINTS, 3)
-        label_centroid = np.mean(label, axis=0)
-        pc_centered = pc - label_centroid
-        label_centered = label - label_centroid
+# ══════════════════════════════════════════════════════════════════════════════
+# Evaluation helpers
+# ══════════════════════════════════════════════════════════════════════════════
 
-        scale = np.std(pc_centered)
-        if scale > 1e-6:
-            pc_centered /= scale
-            label_centered /= scale
+def evaluate_mm(model, X_np, Y_np, scales_np):
+    """
+    Run inference on X_np (N, 3, P), un-normalise with scales_np (N,),
+    return per-landmark L2 error in mm: shape (N, 9).
+    """
+    model.eval()
+    with torch.no_grad():
+        X_t   = torch.from_numpy(X_np).float().to(device)
+        pred  = model(X_t).cpu().numpy()          # (N, 27)
+    pred_lm = pred.reshape(-1, NUM_LANDMARKS, 3)  # (N, 9, 3)
+    errs = np.linalg.norm(pred_lm - Y_np, axis=2) * scales_np[:, None]  # (N, 9) mm
+    return errs
 
-        pc_sampled = farthest_point_sampling(pc_centered, MAX_POINTS)
-        feats.append(pc_sampled.T)          # (3, N)
-        labels.append(label_centered.flatten())
 
-    X = np.stack(feats, axis=0)
-    Y = np.stack(labels, axis=0)
-    return X, Y
+def print_eval(tag, errs):
+    """Print per-landmark and overall statistics."""
+    print(f"\n[{tag}]  N={errs.shape[0]}")
+    print(f"  {'landmark':<12} {'mean':>7} {'median':>7} {'P90':>7}")
+    print("  " + "-" * 38)
+    for k, lm in enumerate(LANDMARK_NAMES):
+        e = errs[:, k]
+        print(f"  {lm:<12} {e.mean():>7.3f} {np.median(e):>7.3f} {np.percentile(e,90):>7.3f}")
+    flat = errs.flatten()
+    print(f"  {'OVERALL':<12} {flat.mean():>7.3f} {np.median(flat):>7.3f} {np.percentile(flat,90):>7.3f}  (mm)")
 
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Main training loop
+# ══════════════════════════════════════════════════════════════════════════════
 
 def train_kfold():
-    X, Y = load_data()
-    print(f"样本数: {len(X)}")
+    # ── 1. Load data (same pipeline as all recent experiments) ────────────────
+    X, Y, scales, names, _clouds, _tris = base.load_data()
+    # X: (N, 3, 16384)  Y: (N, 9, 3) normalised  scales: (N,) mm
+    print(f"\nTotal samples loaded: {len(X)}")
 
-    # 10/90 split: 10% test, 90% for k-fold training
-    n_samples = len(X)
-    n_test = max(1, int(n_samples * 0.1))
-    n_train = n_samples - n_test
-    
-    test_indices = np.random.RandomState(RANDOM_SEED).choice(n_samples, size=n_test, replace=False)
-    train_indices = np.setdiff1d(np.arange(n_samples), test_indices)
-    
-    X_train_full = X[train_indices]
-    Y_train_full = Y[train_indices]
-    X_test = X[test_indices]
-    Y_test = Y[test_indices]
-    
-    print(f"训练集: {len(X_train_full)}, 测试集: {len(X_test)}")
+    # ── 2. Patient-based 80/20 split ─────────────────────────────────────────
+    train_idx, test_idx = patient_based_split(names, test_fraction=TEST_FRACTION, seed=RANDOM_SEED)
+    print(f"Train scans: {len(train_idx)}, Test scans: {len(test_idx)}")
 
-    kf = KFold(n_splits=K_FOLDS, shuffle=True, random_state=RANDOM_SEED)
-    fold_results = []
-    all_histories = []
+    # Print patient counts for verification
+    train_patients = set(patient_id_from_name(names[i]) for i in train_idx)
+    test_patients  = set(patient_id_from_name(names[i]) for i in test_idx)
+    assert train_patients.isdisjoint(test_patients), "DATA LEAKAGE: patient in both splits!"
+    print(f"Train patients: {len(train_patients)}, Test patients: {len(test_patients)}")
 
-    best_overall_loss = float('inf')
-    best_fold_idx = -1
+    Xtr_full   = X[train_idx]
+    Ytr_full   = Y[train_idx]
+    Str_full   = scales[train_idx]
+    names_arr  = np.array(names)
 
-    for fold_idx, (train_idx, val_idx) in enumerate(kf.split(X_train_full), start=1):
-        print(f"\n===== Fold {fold_idx}/{K_FOLDS} =====")
-        X_train, X_val = X_train_full[train_idx], X_train_full[val_idx]
-        Y_train, Y_val = Y_train_full[train_idx], Y_train_full[val_idx]
+    X_test     = X[test_idx]
+    Y_test     = Y[test_idx]
+    S_test     = scales[test_idx]
 
-        model = PointNet2RegMSG(output_dim=OUTPUT_DIM, normal_channel=False, dropout=DROPOUT_RATE).to(device)
-        criterion = nn.MSELoss()
+    # ── 3. 5-Fold cross-validation (patient-level) ────────────────────────────
+    criterion        = nn.SmoothL1Loss()
+    fold_results     = []
+    all_histories    = []
+    best_overall_mm  = float("inf")
+    best_fold_idx    = -1
+
+    for fold_idx, (tr_loc, val_loc) in enumerate(
+        patient_kfold(names_arr, train_idx, k=K_FOLDS, seed=RANDOM_SEED), start=1
+    ):
+        print(f"\n{'='*60}")
+        print(f"  FOLD {fold_idx}/{K_FOLDS}  |  train={len(tr_loc)}  val={len(val_loc)}")
+        print(f"{'='*60}")
+
+        X_tr, Y_tr = Xtr_full[tr_loc],  Ytr_full[tr_loc]
+        X_va, Y_va = Xtr_full[val_loc], Ytr_full[val_loc]
+        S_va       = Str_full[val_loc]
+
+        # Flat labels for loss; we restore (B,9,3) after
+        Y_tr_flat = Y_tr.reshape(len(Y_tr), -1)  # (N, 27)
+        Y_va_flat = Y_va.reshape(len(Y_va), -1)
+
+        model = PointNet2RegMSG(output_dim=OUTPUT_DIM,
+                                normal_channel=False,
+                                dropout=DROPOUT_RATE).to(device)
         optimizer = torch.optim.Adam(model.parameters(), lr=LEARNING_RATE)
-        scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=LR_DECAY_STEP, gamma=LR_DECAY_GAMMA)
+        scheduler = torch.optim.lr_scheduler.StepLR(
+            optimizer, step_size=LR_DECAY_STEP, gamma=LR_DECAY_GAMMA)
 
-        X_train_t = torch.from_numpy(X_train).float()
-        Y_train_t = torch.from_numpy(Y_train).float()
-        X_val_t = torch.from_numpy(X_val).float().to(device)
-        Y_val_t = torch.from_numpy(Y_val).float().to(device)
+        # Pre-move validation data to GPU
+        X_va_t    = torch.from_numpy(X_va).float().to(device)
+        Y_va_flat_t = torch.from_numpy(Y_va_flat).float().to(device)
 
-        train_dataset = TensorDataset(X_train_t, Y_train_t)
-        train_loader = DataLoader(train_dataset, batch_size=BATCH_SIZE, shuffle=True)
+        # Training DataLoader (CPU tensors; augment on-the-fly)
+        train_ds  = TensorDataset(
+            torch.from_numpy(X_tr).float(),
+            torch.from_numpy(Y_tr).float()      # (N, 9, 3)
+        )
+        train_dl  = DataLoader(train_ds, batch_size=BATCH_SIZE, shuffle=True, drop_last=False)
 
-        best_val_loss = float('inf')
-        best_state = None
-        history = {'epoch': [], 'train_loss': [], 'val_loss': [], 'lr': []}
+        best_val_mm  = float("inf")
+        best_state   = None
+        history      = {"epoch": [], "train_loss": [], "val_mm": [], "lr": []}
 
         for epoch in range(1, NUM_EPOCHS + 1):
             model.train()
-            train_loss_accum = 0.0
-            batch_count = 0
-            for batch_pc, batch_lbl in train_loader:
-                # Vectorized augmentation on CPU tensors, then move to device
-                batch_aug_pc, batch_aug_lbl = augment_batch(batch_pc, batch_lbl)
-                batch_aug_pc = batch_aug_pc.to(device)
-                batch_aug_lbl = batch_aug_lbl.to(device)
+            train_loss_acc, n_batches = 0.0, 0
+
+            for batch_pc, batch_lbl in train_dl:
+                # batch_lbl: (B, 9, 3)
+                batch_pc, batch_lbl = augment_batch(batch_pc, batch_lbl)
+                batch_pc, batch_lbl = maybe_flip(batch_pc, batch_lbl, prob=0.2)
+                batch_pc  = batch_pc.to(device)
+                batch_lbl_flat = batch_lbl.reshape(batch_lbl.size(0), -1).to(device)
 
                 optimizer.zero_grad()
-                pred = model(batch_aug_pc)
-                loss = criterion(pred, batch_aug_lbl)
+                pred = model(batch_pc)                  # (B, 27)
+                loss = criterion(pred, batch_lbl_flat)
                 loss.backward()
                 optimizer.step()
 
-                train_loss_accum += loss.item()
-                batch_count += 1
+                train_loss_acc += loss.item()
+                n_batches      += 1
 
             scheduler.step()
-            avg_train_loss = train_loss_accum / batch_count
+            avg_train = train_loss_acc / max(n_batches, 1)
 
+            # Validation: L2 mm error
             model.eval()
             with torch.no_grad():
-                val_pred = model(X_val_t)
-                val_loss = criterion(val_pred, Y_val_t).item()
+                val_pred = model(X_va_t).cpu().numpy()    # (N, 27)
+            val_pred_lm = val_pred.reshape(-1, NUM_LANDMARKS, 3)
+            val_errs    = np.linalg.norm(val_pred_lm - Y_va, axis=2) * S_va[:, None]
+            val_mm      = float(val_errs.mean())
 
-            history['epoch'].append(epoch)
-            history['train_loss'].append(float(avg_train_loss))
-            history['val_loss'].append(float(val_loss))
-            history['lr'].append(float(optimizer.param_groups[0]['lr']))
+            history["epoch"].append(epoch)
+            history["train_loss"].append(float(avg_train))
+            history["val_mm"].append(val_mm)
+            history["lr"].append(float(optimizer.param_groups[0]["lr"]))
 
-            if val_loss < best_val_loss:
-                best_val_loss = val_loss
-                best_state = copy.deepcopy(model.state_dict())
+            if val_mm < best_val_mm:
+                best_val_mm = val_mm
+                best_state  = copy.deepcopy(model.state_dict())
 
             if epoch % 20 == 0 or epoch == NUM_EPOCHS:
-                print(f"Epoch {epoch}/{NUM_EPOCHS} - Train {avg_train_loss:.6f}  Val {val_loss:.6f}  Best {best_val_loss:.6f}")
+                print(f"  Epoch {epoch:>3}/{NUM_EPOCHS}  "
+                      f"train_loss={avg_train:.5f}  val_mm={val_mm:.3f}  best={best_val_mm:.3f}")
 
-        # 保存本折最佳
-        fold_model_path = os.path.join(ROOT_DIR, "models", f"pointnet2_regression_kfold_fold{fold_idx}_best.pth")
-        torch.save(best_state, fold_model_path)
-        print(f"Fold {fold_idx} Best Val Loss: {best_val_loss:.6f}  -> {fold_model_path}")
+        # Save per-fold best
+        fold_path = os.path.join(MODELS_DIR, f"pointnet2_baseline_kfold_fold{fold_idx}_best.pth")
+        torch.save(best_state, fold_path)
+        print(f"  -> Fold {fold_idx} best val L2 = {best_val_mm:.3f} mm  saved: {fold_path}")
+
+        # Quick per-landmark breakdown for this fold
+        model.load_state_dict(best_state)
+        val_errs_lm = evaluate_mm(model, X_va, Y_va, S_va)
+        print_eval(f"Fold {fold_idx} val", val_errs_lm)
 
         fold_results.append({
-            'fold': fold_idx,
-            'best_val_loss': float(best_val_loss),
-            'train_size': len(X_train),
-            'val_size': len(X_val)
+            "fold": fold_idx,
+            "best_val_mm": float(best_val_mm),
+            "train_scans": int(len(tr_loc)),
+            "val_scans":   int(len(val_loc)),
+            "per_landmark_val_mm": val_errs_lm.mean(axis=0).tolist(),
         })
         all_histories.append(history)
 
-        if best_val_loss < best_overall_loss:
-            best_overall_loss = best_val_loss
-            best_fold_idx = fold_idx
+        if best_val_mm < best_overall_mm:
+            best_overall_mm  = best_val_mm
+            best_fold_idx    = fold_idx
 
-    # 汇总与复制最佳模型
-    best_fold_model = os.path.join(ROOT_DIR, "models", f"pointnet2_regression_kfold_fold{best_fold_idx}_best.pth")
-    best_overall_model = os.path.join(ROOT_DIR, "models", "pointnet2_regression_kfold_best.pth")
-    import shutil
-    shutil.copy(best_fold_model, best_overall_model)
+    # ── 4. Copy best fold model ───────────────────────────────────────────────
+    best_fold_path    = os.path.join(MODELS_DIR, f"pointnet2_baseline_kfold_fold{best_fold_idx}_best.pth")
+    best_overall_path = os.path.join(MODELS_DIR, "pointnet2_baseline_kfold_best.pth")
+    shutil.copy(best_fold_path, best_overall_path)
+    print(f"\nBest fold: {best_fold_idx}  ({best_overall_mm:.3f} mm) -> {best_overall_path}")
 
-    # 在测试集上评估最佳模型
-    print(f"\n===== 在测试集上评估 =====")
-    best_model = PointNet2RegMSG(output_dim=OUTPUT_DIM, normal_channel=False, dropout=DROPOUT_RATE).to(device)
-    best_model.load_state_dict(torch.load(best_overall_model))
-    best_model.eval()
-    
-    X_test_t = torch.from_numpy(X_test).float().to(device)
-    Y_test_t = torch.from_numpy(Y_test).float().to(device)
-    criterion = nn.MSELoss()
-    
-    with torch.no_grad():
-        test_pred = best_model(X_test_t)
-        test_loss = criterion(test_pred, Y_test_t).item()
-    
-    # 计算L2距离
-    test_pred_np = test_pred.cpu().numpy()
-    Y_test_np = Y_test_t.cpu().numpy()
-    
-    # 重塑为 (num_samples, 9, 3) - 9个地标，每个3维
-    test_pred_reshaped = test_pred_np.reshape(-1, NUM_TARGET_POINTS, 3)
-    Y_test_reshaped = Y_test_np.reshape(-1, NUM_TARGET_POINTS, 3)
-    
-    # 计算每个样本的每个地标的L2距离
-    l2_distances = np.linalg.norm(test_pred_reshaped - Y_test_reshaped, axis=2)  # (num_samples, 9)
-    
-    l2_mean = np.mean(l2_distances)
-    l2_std = np.std(l2_distances)
-    l2_per_landmark = np.mean(l2_distances, axis=0)  # 每个地标的平均L2距离
-    
-    print(f"测试集损失: {test_loss:.6f}")
-    print(f"L2距离 (平均): {l2_mean:.6f} ± {l2_std:.6f}")
-    print(f"各地标L2距离: {l2_per_landmark}")
+    # ── 5. Evaluate best model on held-out test set ───────────────────────────
+    best_model = PointNet2RegMSG(output_dim=OUTPUT_DIM,
+                                 normal_channel=False,
+                                 dropout=DROPOUT_RATE).to(device)
+    best_model.load_state_dict(torch.load(best_overall_path, map_location=device))
+    test_errs = evaluate_mm(best_model, X_test, Y_test, S_test)
+    print_eval("TEST SET (held-out)", test_errs)
 
-    val_losses = [f['best_val_loss'] for f in fold_results]
-    stats = {
-        'mean_best_val_loss': float(np.mean(val_losses)),
-        'std_best_val_loss': float(np.std(val_losses)),
-        'best_fold': int(best_fold_idx),
-        'best_fold_loss': float(best_overall_loss)
-    }
-
-    output = {
-        'hyperparameters': {
-            'learning_rate': LEARNING_RATE,
-            'batch_size': BATCH_SIZE,
-            'dropout_rate': DROPOUT_RATE,
-            'lr_decay_step': LR_DECAY_STEP,
-            'lr_decay_gamma': LR_DECAY_GAMMA,
-            'num_epochs': NUM_EPOCHS
+    # ── 6. Save results JSON ──────────────────────────────────────────────────
+    val_mms = [r["best_val_mm"] for r in fold_results]
+    output  = {
+        "model": "PointNet2RegMSG (baseline)",
+        "seed": RANDOM_SEED,
+        "split": f"patient-based {int((1-TEST_FRACTION)*100)}/{int(TEST_FRACTION*100)}",
+        "train_patients": len(train_patients),
+        "test_patients":  len(test_patients),
+        "hyperparameters": {
+            "learning_rate":   LEARNING_RATE,
+            "lr_decay_step":   LR_DECAY_STEP,
+            "lr_decay_gamma":  LR_DECAY_GAMMA,
+            "batch_size":      BATCH_SIZE,
+            "dropout":         DROPOUT_RATE,
+            "num_epochs":      NUM_EPOCHS,
+            "loss":            "SmoothL1",
+            "max_points":      base.MAX_POINTS,
+            "sampling":        "mesh-uniform (fallback: FPS)",
         },
-        'k_folds': K_FOLDS,
-        'fold_results': fold_results,
-        'statistics': stats,
-        'training_histories': all_histories,
-        'test_loss': float(test_loss),
-        'test_set_size': int(len(X_test)),
-        'test_l2_distance': {
-            'mean': float(l2_mean),
-            'std': float(l2_std),
-            'per_landmark': l2_per_landmark.tolist()
-        }
+        "k_folds": K_FOLDS,
+        "fold_results": fold_results,
+        "cv_summary": {
+            "mean_val_mm": float(np.mean(val_mms)),
+            "std_val_mm":  float(np.std(val_mms)),
+            "best_fold":   int(best_fold_idx),
+        },
+        "test_results": {
+            "n_scans":      int(len(X_test)),
+            "overall_mean": float(test_errs.mean()),
+            "overall_median": float(np.median(test_errs)),
+            "overall_p90":  float(np.percentile(test_errs, 90)),
+            "per_landmark": {
+                lm: float(test_errs[:, k].mean())
+                for k, lm in enumerate(LANDMARK_NAMES)
+            },
+        },
+        "training_histories": all_histories,
     }
 
-    history_path = os.path.join(ROOT_DIR, "results", "training_histories", "training_history_pointnet2_kfold.json")
-    with open(history_path, 'w', encoding='utf-8') as f:
+    result_dir = os.path.join(ROOT_DIR, "results", "training_histories")
+    os.makedirs(result_dir, exist_ok=True)
+    result_path = os.path.join(result_dir, "training_history_pointnet2_baseline_kfold.json")
+    with open(result_path, "w", encoding="utf-8") as f:
         json.dump(output, f, indent=2, ensure_ascii=False)
 
-    print("\n==== 训练完成 ==== ")
-    print(f"最佳折: Fold {best_fold_idx}, 最佳验证损失: {best_overall_loss:.6f}")
-    print(f"平均验证损失: {stats['mean_best_val_loss']:.6f} ± {stats['std_best_val_loss']:.6f}")
-    print(f"测试集损失: {test_loss:.6f}")
-    print(f"最佳模型: {best_overall_model}")
-    print(f"训练历史: {history_path}")
+    # ── 7. Final summary ──────────────────────────────────────────────────────
+    print("\n" + "=" * 60)
+    print("  TRAINING COMPLETE — PointNet++ Baseline")
+    print("=" * 60)
+    print(f"  CV mean val : {np.mean(val_mms):.3f} ± {np.std(val_mms):.3f} mm")
+    print(f"  Test overall: {test_errs.mean():.3f} mm  (median {np.median(test_errs):.3f}, P90 {np.percentile(test_errs,90):.3f})")
+    print(f"  Best model  : {best_overall_path}")
+    print(f"  Results JSON: {result_path}")
 
 
 if __name__ == "__main__":
