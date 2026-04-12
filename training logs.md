@@ -5146,3 +5146,34 @@ ose_landmarks.npy (last 9 of 21 nodes), evaluated in mm
 3. 误差模式未改变：**zygion 仍是主要瓶颈**（`zygion_l`/`zygion_r`最高）。
 4. 该实验可作为干净的 PointNet++ baseline；生产精度仍建议使用 coarse-to-fine/hybrid 路线。
 
+---
+
+## 2026-04-12
+
+### Activity: PointTransformer-only Baseline Script（简化基线版本）
+
+**Script:** `scripts/training/main_script_pointtransformer_kfold.py`
+
+### 本次基线化调整（保持简单，不引入复杂结构）
+
+1. **学习率下调**：`3e-4 -> 2e-4`（其余优化器框架不变，仍为 Adam + StepLR）。
+2. **梯度裁剪**：增加 `clip_grad_norm_(max_norm=1.0)`，提升训练稳定性。
+3. **早停机制**：增加 `patience=50`、`min_delta=1e-4`，避免无效长训。
+4. **fold 结果补充**：记录 `best_epoch`，便于后续复现实验与比较。
+
+> 说明：以上调整均为“训练策略层”优化，未改变 PointTransformer baseline 架构本身（仍是单模型回归，不含 hybrid patch/refiner）。
+
+### Former Basic PT Trial（历史基础 PT 结果，供本轮对照）
+
+来源：`2026-03-01 Point Transformer v2 实验（seed=42，sigma=0.05，mesh16384）` 中的横向对比表。
+
+| 配置 | snap-mesh mean (mm) | median (mm) | P90 (mm) |
+|---|---:|---:|---:|
+| **PT v1（基础 PT，dims=64/128/256）** | **2.530** | **2.057** | **5.304** |
+| PT v2（增强版，dims=128/256/512） | 2.359 | 1.724 | 4.536 |
+
+**用于本轮 baseline 的参考结论：**
+- 若按“基础 PT baseline”定义，建议优先以 **PT v1 = 2.530 mm** 作为旧基线对照值；
+- 新脚本训练完成后，再与该值做同口径对比（patient-based split + snap-mesh 指标）。
+
+
