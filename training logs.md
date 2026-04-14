@@ -5176,4 +5176,126 @@ ose_landmarks.npy (last 9 of 21 nodes), evaluated in mm
 - 若按“基础 PT baseline”定义，建议优先以 **PT v1 = 2.530 mm** 作为旧基线对照值；
 - 新脚本训练完成后，再与该值做同口径对比（patient-based split + snap-mesh 指标）。
 
+### 2026-04-12 Basic Trial 结果解读（`basic_trial_apr12`）
+
+**History:** `results/training_histories/training_history_pointtransformer_baseline_kfold_basic_trial_apr12.json`
+
+#### 运行配置（来自 JSON）
+
+- split：patient-based 80/20（train patients=80, test patients=20）
+- k-fold：3（effective=3）
+- epochs：60（早停 patience=20）
+- lr：3e-4（本次 trial 仍是旧学习率）
+- batch：8，dropout：0.3
+
+#### Inner-CV（val mm）
+
+| Fold | best_val_mm | best_epoch |
+|---:|---:|---:|
+| 1 | 10.877 | 29 |
+| 2 | 10.925 | 50 |
+| 3 | 10.282 | 33 |
+| **Mean ± Std** | **10.695 ± 0.292** | — |
+
+#### Holdout Test（N=40, mm）
+
+| Metric | Raw | Snap-mesh |
+|---|---:|---:|
+| **Overall mean** | 11.090 | **10.172** |
+| Median | 10.831 | **9.449** |
+| P90 | 17.754 | **17.692** |
+
+#### Per-Landmark（snap-mesh, mm）
+
+| Landmark | Mean |
+|---|---:|
+| glabella | 9.810 |
+| nasion | 9.449 |
+| rhinion | 9.697 |
+| nasal_tip | 9.921 |
+| subnasale | 5.584 |
+| alare_r | 8.969 |
+| alare_l | 7.287 |
+| zygion_r | 13.964 |
+| zygion_l | 16.864 |
+
+#### Interpretation
+
+1. 该 basic trial 已完成并可用作“快速烟雾基线”，但精度明显偏低：snap-mesh **10.172 mm**。
+2. snap-mesh 相比 raw 有改善（11.090 → 10.172，约 -8.3%），说明几何投影有效，但不足以改变整体结论。
+3. zygion 仍是主要误差来源（13.964 / 16.864 mm），且 P90 仍高（17.692 mm），模型稳定性不足。
+4. 与当前 PointNet++ baseline（snap-mesh 5.322 mm）相比，该 trial 明显落后；主要原因是本次属于**短程试跑配置**（3-fold + 60 epoch + 旧 lr）。
+5. 该结果不建议作为最终 PT baseline；建议以改进后的正式脚本配置（lr=2e-4 + grad clip + 更长训练）再跑一版完整结果用于最终基线对照。
+
+---
+
+## 2026-04-14
+
+### Activity: PointTransformer-only Baseline（F02）CV-best Checkpoint Holdout Evaluation（3 seeds）
+
+**Script:** `scripts/training/main_script_pointtransformer_kfold.py`
+
+**Evaluation protocol used here:**
+- Dataset: 200 scans（100 patients × 2）
+- Split: patient-based 80/20
+- Train-side selection: 5-fold inner CV
+- Test set: N=40
+- Checkpoint used for this section: **`best_from_cv.pth`**（not `retrain_fulltrain_final.pth`）
+- Seeds: `17`, `42`, `123`
+
+> 说明：本节专门按 **PointNet++ baseline 同口径** 重评估 PointTransformer-only baseline。也就是说，直接测试 **CV 选出的最佳 fold checkpoint**，避免 retrain-final 阶段把结果拉坏。
+
+#### Holdout Test Summary（CV-best checkpoint, mm）
+
+| Seed | Raw mean | Raw median | Raw P90 | Snap-mesh mean | Snap-mesh median | Snap-mesh P90 |
+|---:|---:|---:|---:|---:|---:|---:|
+| 17 | 7.097 | 5.711 | 11.705 | 6.448 | 4.797 | 11.432 |
+| 42 | 5.807 | 5.129 | 10.304 | 5.296 | 4.523 | 9.981 |
+| 123 | 5.850 | 5.312 | 9.133 | 4.753 | 4.264 | 8.248 |
+| **Mean ± Std** | **6.251 ± 0.598** | **5.384 ± 0.243** | **10.381 ± 1.052** | **5.499 ± 0.707** | **4.528 ± 0.218** | **9.887 ± 1.302** |
+
+#### Per-Landmark（Raw, mm）
+
+| Landmark | Seed17 | Seed42 | Seed123 | Mean ± Std |
+|---|---:|---:|---:|---:|
+| glabella | 7.567 | 7.136 | 5.617 | **6.773 ± 0.837** |
+| nasion | 6.232 | 5.044 | 4.815 | **5.364 ± 0.621** |
+| rhinion | 4.518 | 4.307 | 4.554 | **4.460 ± 0.109** |
+| nasal_tip | 4.551 | 4.588 | 4.802 | **4.647 ± 0.110** |
+| subnasale | 5.238 | 4.482 | 6.084 | **5.268 ± 0.654** |
+| alare_r | 6.427 | 3.944 | 5.349 | **5.240 ± 1.016** |
+| alare_l | 6.368 | 4.577 | 4.487 | **5.144 ± 0.866** |
+| zygion_r | 12.200 | 9.060 | 8.565 | **9.942 ± 1.609** |
+| zygion_l | 10.772 | 9.125 | 8.375 | **9.424 ± 1.001** |
+
+#### Per-Landmark（Snap-mesh, mm）
+
+| Landmark | Seed17 | Seed42 | Seed123 | Mean ± Std |
+|---|---:|---:|---:|---:|
+| glabella | 6.948 | 6.613 | 4.443 | **6.001 ± 1.110** |
+| nasion | 5.780 | 4.360 | 4.113 | **4.751 ± 0.735** |
+| rhinion | 3.951 | 3.754 | 3.951 | **3.885 ± 0.093** |
+| nasal_tip | 3.624 | 4.068 | 4.162 | **3.951 ± 0.235** |
+| subnasale | 4.558 | 3.850 | 5.638 | **4.682 ± 0.735** |
+| alare_r | 5.473 | 3.378 | 2.678 | **3.843 ± 1.187** |
+| alare_l | 5.816 | 4.027 | 4.061 | **4.635 ± 0.835** |
+| zygion_r | 11.578 | 8.733 | 6.111 | **8.807 ± 2.233** |
+| zygion_l | 10.307 | 8.879 | 7.619 | **8.935 ± 1.098** |
+
+#### Interpretation
+
+1. **CV-best checkpoint testing restores the PT baseline to a much more reasonable range**: 3-seed snap-mesh mean is **5.499 ± 0.707 mm**, which is close to the PointNet++ baseline level and far better than the earlier retrain-final evaluation.
+2. **The prior PT underperformance was mainly protocol-related**, not purely backbone-related. Using `retrain_fulltrain_final.pth` had substantially degraded the holdout result; using `best_from_cv.pth` fixes that mismatch.
+3. Across the 3 seeds, **seed123 is the best snap-mesh run** at **4.753 mm**, while **seed42 is the best raw run** at **5.807 mm**.
+4. Error structure remains consistent with earlier observations: **zygion_r / zygion_l are still the hardest landmarks**, even after snap-mesh projection.
+5. For the current paper-style F02 baseline, the more defensible result is therefore the **CV-best checkpoint holdout evaluation**, not the retrain-final checkpoint.
+
+#### Files
+
+- `results/paper/F02/F02_pt_single_patient80_20_mesh16384_seed17/F02_pt_single_patient80_20_mesh16384_seed17_best_from_cv.pth`
+- `results/paper/F02/F02_pt_single_patient80_20_mesh16384_seed42/F02_pt_single_patient80_20_mesh16384_seed42_best_from_cv.pth`
+- `results/paper/F02/F02_pt_single_patient80_20_mesh16384_seed123/F02_pt_single_patient80_20_mesh16384_seed123_best_from_cv.pth`
+
+
+
 
