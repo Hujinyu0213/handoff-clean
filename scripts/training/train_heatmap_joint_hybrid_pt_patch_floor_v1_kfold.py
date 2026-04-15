@@ -505,6 +505,7 @@ def train_single_phase_curriculum(
     best_epoch = 0
     best_val_mm = float("inf")
     best_epoch_val = 0
+    best_state_by_val = None
 
     for ep in range(1, epochs + 1):
         t = 0.0 if epochs <= 1 else (ep - 1) / float(epochs - 1)
@@ -559,6 +560,7 @@ def train_single_phase_curriculum(
             if cur_val_mm < best_val_mm:
                 best_val_mm = cur_val_mm
                 best_epoch_val = ep
+                best_state_by_val = copy.deepcopy(model.state_dict())
 
         if ep % 20 == 0 or ep == epochs:
             val_part = f" val={cur_val_mm:.3f}" if cur_val_mm is not None else ""
@@ -572,11 +574,15 @@ def train_single_phase_curriculum(
     with torch.no_grad():
         model.radii.copy_(base_radii)
 
+    if best_state_by_val is not None:
+        model.load_state_dict(best_state_by_val)
+
     return {
         "best_epoch_by_train_total": int(best_epoch),
         "best_train_total": float(best_total),
         "best_epoch_by_val_softargmax": int(best_epoch_val) if best_epoch_val > 0 else None,
         "best_val_softargmax_mm": float(best_val_mm) if best_epoch_val > 0 else None,
+        "restored_best_val_weights": bool(best_state_by_val is not None),
         "epochs": int(epochs),
         "lr": float(lr),
     }
