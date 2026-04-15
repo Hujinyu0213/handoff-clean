@@ -5117,185 +5117,124 @@ ose_landmarks.npy (last 9 of 21 nodes), evaluated in mm
 
 ### Holdout Test Results (N=40, mm)
 
-| Metric | Raw | Snap-mesh |
-|---|---:|---:|
-| **Overall mean** | 6.321 | **5.322** |
-| Median | 6.044 | **4.805** |
-| P90 | 9.887 | **9.275** |
-
-> 说明：此处 `snap-mesh` 为在同一 best checkpoint 上做三角网格投影后的后处理评估（无需重训）。
+| Metric | Value |
+|---|---:|
+| **Overall mean** | **6.101** |
+| Median | 5.929 |
+| P90 | 9.924 |
 
 #### Per-Landmark Mean Error (mm)
 
-| Landmark | Raw | Snap-mesh |
-|---|---:|---:|
-| glabella | 6.854 | **5.874** |
-| nasion | 5.879 | **5.042** |
-| rhinion | 5.698 | **5.073** |
-| nasal_tip | 6.121 | **5.233** |
-| subnasale | 5.073 | **3.834** |
-| alare_r | 4.904 | **3.621** |
-| alare_l | 5.446 | **4.305** |
-| zygion_r | 7.894 | **6.884** |
-| zygion_l | 9.019 | **8.029** |
+| Landmark | Mean |
+|---|---:|
+| glabella | 6.447 |
+| nasion | 5.602 |
+| rhinion | 5.520 |
+| nasal_tip | 5.918 |
+| subnasale | 4.951 |
+| alare_r | 4.858 |
+| alare_l | 5.287 |
+| zygion_r | 7.498 |
+| zygion_l | 8.828 |
 
 ### Evaluation Summary
 
-1. 当前 baseline 在 **snap-mesh 后处理**下由 6.321 mm 降至 **5.322 mm**（约 **-15.8%**），说明该模型输出可从几何投影中获益。
-2. 即便加入 snap-mesh，结果仍明显落后于当前 hybrid/PT 主线（约 2.1–2.5 mm）。
-3. 误差模式未改变：**zygion 仍是主要瓶颈**（`zygion_l`/`zygion_r`最高）。
-4. 该实验可作为干净的 PointNet++ baseline；生产精度仍建议使用 coarse-to-fine/hybrid 路线。
+1. This PointNet++ baseline is **stable but clearly below** the current hybrid/PT family results (e.g., ~2.1–2.5 mm range in recent logs).
+2. Error pattern is consistent with prior observations: **zygion remains the hardest** region (`zygion_l`/`zygion_r` highest).
+3. Midline + alare landmarks are better than zygion but still mostly around ~5–6 mm, indicating global coarse regression capacity is limited for this task.
+4. As a baseline, this run is valid and useful for ablation/reference; for production-level accuracy, the coarse-to-fine/hybrid pipelines remain preferred.
 
 ---
 
-## 2026-04-12
+## 2026-04-15
 
-### Activity: PointTransformer-only Baseline Script（简化基线版本）
+### Activity: Updated Intra-Annotator Error Analysis — Hu (25 Subjects)
 
-**Script:** `scripts/training/main_script_pointtransformer_kfold.py`
+**Objective:** Recompute Hu's test–retest self-consistency after the annotation set expanded from 10 to **25** paired examples.
 
-### 本次基线化调整（保持简单，不引入复杂结构）
+**Script:** `analysis_code/intra_annotator_error_hu.py`  
+**Update:** script now auto-discovers all matching `m*.inp` files in `landmarks_hu` and `landmarks_hu_re` instead of assuming `m1`–`m10` only.
 
-1. **学习率下调**：`3e-4 -> 2e-4`（其余优化器框架不变，仍为 Adam + StepLR）。
-2. **梯度裁剪**：增加 `clip_grad_norm_(max_norm=1.0)`，提升训练稳定性。
-3. **早停机制**：增加 `patience=50`、`min_delta=1e-4`，避免无效长训。
-4. **fold 结果补充**：记录 `best_epoch`，便于后续复现实验与比较。
+**Data:**
+- Session 1: `data/landmarks_seperate/landmarks_hu/` — last 9 of 21 nodes
+- Session 2: `data/landmarks_seperate/landmarks_hu_re/` — all 9 nodes
+- Available paired subjects (N=25): `m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m12, m15, m16, m17, m18, m19, m20, m21, m22, m23, m24, m25, m26, m27, m28`
 
-> 说明：以上调整均为“训练策略层”优化，未改变 PointTransformer baseline 架构本身（仍是单模型回归，不含 hybrid patch/refiner）。
+#### Per-Landmark Intra-Annotator Error
 
-### Former Basic PT Trial（历史基础 PT 结果，供本轮对照）
+| Landmark | Mean (mm) | Std (mm) | Min (mm) | Max (mm) | N |
+|:---------|----------:|---------:|---------:|---------:|--:|
+| Glabella | 1.493 | 0.974 | 0.000 | 3.660 | 25 |
+| Nasion | 1.443 | 0.933 | 0.000 | 3.063 | 25 |
+| Rhinion | 2.771 | 3.473 | 0.000 | 18.040 | 25 |
+| Nasal Tip | 1.653 | 0.971 | 0.000 | 3.764 | 25 |
+| Subnasale | 1.237 | 0.734 | 0.000 | 2.618 | 25 |
+| Alare (R) | 2.438 | 1.284 | 0.088 | 5.087 | 25 |
+| Alare (L) | 1.759 | 0.988 | 0.000 | 4.019 | 25 |
+| Zygion (R) | 5.200 | 2.201 | 1.422 | 10.763 | 25 |
+| Zygion (L) | 4.915 | 2.406 | 1.048 | 11.058 | 25 |
+| **OVERALL** | **2.545** | **2.280** |  |  | **225** |
 
-来源：`2026-03-01 Point Transformer v2 实验（seed=42，sigma=0.05，mesh16384）` 中的横向对比表。
+#### Per-Subject Mean Error Summary
 
-| 配置 | snap-mesh mean (mm) | median (mm) | P90 (mm) |
-|---|---:|---:|---:|
-| **PT v1（基础 PT，dims=64/128/256）** | **2.530** | **2.057** | **5.304** |
-| PT v2（增强版，dims=128/256/512） | 2.359 | 1.724 | 4.536 |
+| Group | Mean Error (mm) |
+|:------|----------------:|
+| Previous 10-subject subset | 2.263 |
+| Expanded 25-subject set | **2.545** |
+| Change | **+0.282 mm** |
 
-**用于本轮 baseline 的参考结论：**
-- 若按“基础 PT baseline”定义，建议优先以 **PT v1 = 2.530 mm** 作为旧基线对照值；
-- 新脚本训练完成后，再与该值做同口径对比（patient-based split + snap-mesh 指标）。
+#### Notable Subject-Level Outliers
 
-### 2026-04-12 Basic Trial 结果解读（`basic_trial_apr12`）
+| Subject | Mean (mm) | Main issue |
+|:--------|----------:|:-----------|
+| m21 | 3.479 | extreme `rhinion = 18.040 mm` |
+| m27 | 3.374 | high `zygion_r = 10.763 mm`, `zygion_l = 7.401 mm` |
+| m16 | 3.344 | bilateral lateral difficulty, especially `zygion_l = 7.748 mm` |
+| m28 | 3.234 | elevated zygion + nasal tip variability |
+| m20 | 2.797 | very high `zygion_l = 11.058 mm` |
 
-**History:** `results/training_histories/training_history_pointtransformer_baseline_kfold_basic_trial_apr12.json`
+#### Key Findings
 
-#### 运行配置（来自 JSON）
+1. **Updated Hu intra-annotator error = 2.545 mm** over 25 subjects, slightly higher than the earlier 10-subject estimate (**2.263 mm**).
 
-- split：patient-based 80/20（train patients=80, test patients=20）
-- k-fold：3（effective=3）
-- epochs：60（早停 patience=20）
-- lr：3e-4（本次 trial 仍是旧学习率）
-- batch：8，dropout：0.3
+2. The added subjects increased variability mainly through **hard lateral/outlier cases**, not through a uniform degradation across all landmarks.
 
-#### Inner-CV（val mm）
+3. **Zygion remains the least reproducible region** (`zygion_r = 5.200 mm`, `zygion_l = 4.915 mm`), consistent with prior model-error and inter-annotator analyses.
 
-| Fold | best_val_mm | best_epoch |
-|---:|---:|---:|
-| 1 | 10.877 | 29 |
-| 2 | 10.925 | 50 |
-| 3 | 10.282 | 33 |
-| **Mean ± Std** | **10.695 ± 0.292** | — |
+4. **Rhinion became more unstable** in the larger sample (`2.771 ± 3.473 mm`) because of a small number of strong outliers, especially `m21` (`18.040 mm`). This suggests rhinion is usually reproducible, but occasionally highly ambiguous depending on local surface definition.
 
-#### Holdout Test（N=40, mm）
+5. **Most stable landmarks remain midline structural points** such as `subnasale` (1.237 mm), `nasion` (1.443 mm), and `glabella` (1.493 mm).
 
-| Metric | Raw | Snap-mesh |
-|---|---:|---:|
-| **Overall mean** | 11.090 | **10.172** |
-| Median | 10.831 | **9.449** |
-| P90 | 17.754 | **17.692** |
+6. **Interpretation for model comparison:** the practical human-repeatability baseline for Hu should now be considered closer to **~2.5 mm** rather than ~2.3 mm. Models around or below this range can be considered near Hu-level repeat consistency on this dataset.
 
-#### Per-Landmark（snap-mesh, mm）
+#### 7-Point Version (excluding both zygions)
 
-| Landmark | Mean |
-|---|---:|
-| glabella | 9.810 |
-| nasion | 9.449 |
-| rhinion | 9.697 |
-| nasal_tip | 9.921 |
-| subnasale | 5.584 |
-| alare_r | 8.969 |
-| alare_l | 7.287 |
-| zygion_r | 13.964 |
-| zygion_l | 16.864 |
+To isolate the reproducibility of the **central/nasal + alare landmarks** without the two highly variable lateral zygion points, the same 25-subject Hu test–retest pairs were recomputed using only these 7 landmarks:
 
-#### Interpretation
+- Glabella
+- Nasion
+- Rhinion
+- Nasal Tip
+- Subnasale
+- Alare (R)
+- Alare (L)
 
-1. 该 basic trial 已完成并可用作“快速烟雾基线”，但精度明显偏低：snap-mesh **10.172 mm**。
-2. snap-mesh 相比 raw 有改善（11.090 → 10.172，约 -8.3%），说明几何投影有效，但不足以改变整体结论。
-3. zygion 仍是主要误差来源（13.964 / 16.864 mm），且 P90 仍高（17.692 mm），模型稳定性不足。
-4. 与当前 PointNet++ baseline（snap-mesh 5.322 mm）相比，该 trial 明显落后；主要原因是本次属于**短程试跑配置**（3-fold + 60 epoch + 旧 lr）。
-5. 该结果不建议作为最终 PT baseline；建议以改进后的正式脚本配置（lr=2e-4 + grad clip + 更长训练）再跑一版完整结果用于最终基线对照。
+**Overall 7-point intra-annotator error (N = 175 point pairs):**
 
----
+| Metric | Value |
+|:-------|------:|
+| **Mean (mm)** | **1.828** |
+| **Std (mm)** | **1.686** |
+| **Min (mm)** | **0.000** |
+| **Max (mm)** | **18.040** |
 
-## 2026-04-14
+**Comparison with full 9-point result:**
 
-### Activity: PointTransformer-only Baseline（F02）CV-best Checkpoint Holdout Evaluation（3 seeds）
+| Version | Mean (mm) | Std (mm) | N |
+|:--------|----------:|---------:|--:|
+| 9 landmarks (including zygions) | 2.545 | 2.280 | 225 |
+| **7 landmarks (excluding zygions)** | **1.828** | **1.686** | **175** |
+| **Reduction** | **-0.717** | **-0.594** | — |
 
-**Script:** `scripts/training/main_script_pointtransformer_kfold.py`
-
-**Evaluation protocol used here:**
-- Dataset: 200 scans（100 patients × 2）
-- Split: patient-based 80/20
-- Train-side selection: 5-fold inner CV
-- Test set: N=40
-- Checkpoint used for this section: **`best_from_cv.pth`**（not `retrain_fulltrain_final.pth`）
-- Seeds: `17`, `42`, `123`
-
-> 说明：本节专门按 **PointNet++ baseline 同口径** 重评估 PointTransformer-only baseline。也就是说，直接测试 **CV 选出的最佳 fold checkpoint**，避免 retrain-final 阶段把结果拉坏。
-
-#### Holdout Test Summary（CV-best checkpoint, mm）
-
-| Seed | Raw mean | Raw median | Raw P90 | Snap-mesh mean | Snap-mesh median | Snap-mesh P90 |
-|---:|---:|---:|---:|---:|---:|---:|
-| 17 | 7.097 | 5.711 | 11.705 | 6.448 | 4.797 | 11.432 |
-| 42 | 5.807 | 5.129 | 10.304 | 5.296 | 4.523 | 9.981 |
-| 123 | 5.850 | 5.312 | 9.133 | 4.753 | 4.264 | 8.248 |
-| **Mean ± Std** | **6.251 ± 0.598** | **5.384 ± 0.243** | **10.381 ± 1.052** | **5.499 ± 0.707** | **4.528 ± 0.218** | **9.887 ± 1.302** |
-
-#### Per-Landmark（Raw, mm）
-
-| Landmark | Seed17 | Seed42 | Seed123 | Mean ± Std |
-|---|---:|---:|---:|---:|
-| glabella | 7.567 | 7.136 | 5.617 | **6.773 ± 0.837** |
-| nasion | 6.232 | 5.044 | 4.815 | **5.364 ± 0.621** |
-| rhinion | 4.518 | 4.307 | 4.554 | **4.460 ± 0.109** |
-| nasal_tip | 4.551 | 4.588 | 4.802 | **4.647 ± 0.110** |
-| subnasale | 5.238 | 4.482 | 6.084 | **5.268 ± 0.654** |
-| alare_r | 6.427 | 3.944 | 5.349 | **5.240 ± 1.016** |
-| alare_l | 6.368 | 4.577 | 4.487 | **5.144 ± 0.866** |
-| zygion_r | 12.200 | 9.060 | 8.565 | **9.942 ± 1.609** |
-| zygion_l | 10.772 | 9.125 | 8.375 | **9.424 ± 1.001** |
-
-#### Per-Landmark（Snap-mesh, mm）
-
-| Landmark | Seed17 | Seed42 | Seed123 | Mean ± Std |
-|---|---:|---:|---:|---:|
-| glabella | 6.948 | 6.613 | 4.443 | **6.001 ± 1.110** |
-| nasion | 5.780 | 4.360 | 4.113 | **4.751 ± 0.735** |
-| rhinion | 3.951 | 3.754 | 3.951 | **3.885 ± 0.093** |
-| nasal_tip | 3.624 | 4.068 | 4.162 | **3.951 ± 0.235** |
-| subnasale | 4.558 | 3.850 | 5.638 | **4.682 ± 0.735** |
-| alare_r | 5.473 | 3.378 | 2.678 | **3.843 ± 1.187** |
-| alare_l | 5.816 | 4.027 | 4.061 | **4.635 ± 0.835** |
-| zygion_r | 11.578 | 8.733 | 6.111 | **8.807 ± 2.233** |
-| zygion_l | 10.307 | 8.879 | 7.619 | **8.935 ± 1.098** |
-
-#### Interpretation
-
-1. **CV-best checkpoint testing restores the PT baseline to a much more reasonable range**: 3-seed snap-mesh mean is **5.499 ± 0.707 mm**, which is close to the PointNet++ baseline level and far better than the earlier retrain-final evaluation.
-2. **The prior PT underperformance was mainly protocol-related**, not purely backbone-related. Using `retrain_fulltrain_final.pth` had substantially degraded the holdout result; using `best_from_cv.pth` fixes that mismatch.
-3. Across the 3 seeds, **seed123 is the best snap-mesh run** at **4.753 mm**, while **seed42 is the best raw run** at **5.807 mm**.
-4. Error structure remains consistent with earlier observations: **zygion_r / zygion_l are still the hardest landmarks**, even after snap-mesh projection.
-5. For the current paper-style F02 baseline, the more defensible result is therefore the **CV-best checkpoint holdout evaluation**, not the retrain-final checkpoint.
-
-#### Files
-
-- `results/paper/F02/F02_pt_single_patient80_20_mesh16384_seed17/F02_pt_single_patient80_20_mesh16384_seed17_best_from_cv.pth`
-- `results/paper/F02/F02_pt_single_patient80_20_mesh16384_seed42/F02_pt_single_patient80_20_mesh16384_seed42_best_from_cv.pth`
-- `results/paper/F02/F02_pt_single_patient80_20_mesh16384_seed123/F02_pt_single_patient80_20_mesh16384_seed123_best_from_cv.pth`
-
-
-
+**Interpretation:** removing the two zygion landmarks lowers Hu's measured intra-annotator error from **2.545 mm** to **1.828 mm**, confirming that the lateral zygion region is the dominant source of human repeatability error in this dataset.
 

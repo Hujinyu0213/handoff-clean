@@ -22,6 +22,7 @@ landmarks that were re-annotated in landmarks_hu_re in the same order:
 """
 
 import os
+import re
 import numpy as np
 
 # ── Configuration ─────────────────────────────────────────────────────────────
@@ -45,7 +46,20 @@ LANDMARK_NAMES = [
     "Zygion (L)",
 ]
 
-SUBJECTS = [f"m{i}" for i in range(1, 11)]  # m1 … m10
+def discover_subjects(*folders):
+    """Return sorted subject ids like ['m1', 'm2', ...] present in any folder."""
+    subject_set = set()
+    for folder in folders:
+        if not os.path.isdir(folder):
+            continue
+        for name in os.listdir(folder):
+            m = re.fullmatch(r"(m\d+)\.inp", name, flags=re.IGNORECASE)
+            if m:
+                subject_set.add(m.group(1).lower())
+    return sorted(subject_set, key=lambda s: int(s[1:]))
+
+
+SUBJECTS = discover_subjects(DIR_HU, DIR_HU_RE)
 
 
 # ── Parser ────────────────────────────────────────────────────────────────────
@@ -124,6 +138,7 @@ print(SEP)
 print("  INTRA-ANNOTATOR (TEST-RETEST) ERROR ANALYSIS — Hu")
 print(f"  Session 1 : landmarks_hu     (nodes 13-21, last 9 of 21)")
 print(f"  Session 2 : landmarks_hu_re  (all 9 nodes)")
+print(f"  Available : {len(SUBJECTS)}  ({', '.join(SUBJECTS)})")
 print(f"  Subjects  : {len(valid_subjects)}  ({', '.join(valid_subjects)})")
 print(SEP)
 
