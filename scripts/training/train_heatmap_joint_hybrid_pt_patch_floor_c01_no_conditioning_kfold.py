@@ -128,6 +128,12 @@ def build_model(args):
 def run_one_seed(train_seed, args, X, Y, scales, names, full_clouds, triangles):
     set_global_seed(int(train_seed))
     run_name, run_dir = make_run_dir(args, train_seed)
+    holdout_summary_path = os.path.join(run_dir, "holdout_summary.json")
+
+    if args.resume and os.path.exists(holdout_summary_path) and not args.eval_only:
+        print(f"[resume-skip] seed {train_seed} already completed -> {holdout_summary_path}")
+        with open(holdout_summary_path, "r", encoding="utf-8") as f:
+            return json.load(f)
 
     print("\n" + "#" * 72)
     print(
@@ -176,13 +182,15 @@ def run_one_seed(train_seed, args, X, Y, scales, names, full_clouds, triangles):
         radii_s2 = [float(ref.RADIUS_MIN_BY_LM.get(lm, ref.RADIUS_MIN_DEFAULT)) for lm in LANDMARK_NAMES]
         jitter_s2 = [float(args.jitter_end)] * N_LANDMARKS
 
-        if args.eval_only:
+        if args.eval_only or (args.resume and os.path.exists(model_path)):
             if not os.path.exists(model_path):
                 print(f"[skip] model not found: {model_path}")
                 continue
             ckpt = torch.load(model_path, map_location=device, weights_only=False)
             model.load_state_dict(ckpt["model"])
             train_curriculum_info = ckpt.get("train_curriculum", None)
+            if args.resume and not args.eval_only:
+                print(f"[resume] loaded existing inner model -> {model_path}")
         else:
             train_loader = ref.make_loader(Xtr_sub, Ytr_sub, batch_size=args.batch_size, shuffle=True)
             with torch.no_grad():
@@ -308,17 +316,20 @@ def run_one_seed(train_seed, args, X, Y, scales, names, full_clouds, triangles):
 
     final_model = build_model(args)
     final_model_path = os.path.join(run_dir, f"{run_name}_final.pth")
+    final_eval_path = os.path.join(run_dir, "final_eval.json")
     final_curriculum_info = None
     radii_s2 = [float(ref.RADIUS_MIN_BY_LM.get(lm, ref.RADIUS_MIN_DEFAULT)) for lm in LANDMARK_NAMES]
     jitter_s2 = [float(args.jitter_end)] * N_LANDMARKS
 
-    if args.eval_only:
+    if args.eval_only or (args.resume and os.path.exists(final_model_path)):
         if not os.path.exists(final_model_path):
             print(f"[skip] final model not found: {final_model_path}")
             return None
         ckpt = torch.load(final_model_path, map_location=device, weights_only=False)
         final_model.load_state_dict(ckpt["model"])
         final_curriculum_info = ckpt.get("train_curriculum", None)
+        if args.resume and not args.eval_only:
+            print(f"[resume] loaded existing final model -> {final_model_path}")
     else:
         train_loader_full = ref.make_loader(Xtr, Ytr, batch_size=args.batch_size, shuffle=True)
         with torch.no_grad():
@@ -393,7 +404,6 @@ def run_one_seed(train_seed, args, X, Y, scales, names, full_clouds, triangles):
     if final_curriculum_info is not None:
         final_results["train_curriculum"] = final_curriculum_info
 
-    final_eval_path = os.path.join(run_dir, "final_eval.json")
     with open(final_eval_path, "w", encoding="utf-8") as f:
         json.dump(final_results, f, indent=2, ensure_ascii=False)
     print(f"[save] final eval -> {final_eval_path}")
@@ -419,7 +429,6 @@ def run_one_seed(train_seed, args, X, Y, scales, names, full_clouds, triangles):
         "final_eval_path": final_eval_path,
         "overall": final_results.get("overall", {}),
     }
-    holdout_summary_path = os.path.join(run_dir, "holdout_summary.json")
     with open(holdout_summary_path, "w", encoding="utf-8") as f:
         json.dump(holdout_summary, f, indent=2, ensure_ascii=False)
     print(f"[save] holdout summary -> {holdout_summary_path}")
@@ -430,6 +439,8 @@ def run_one_seed(train_seed, args, X, Y, scales, names, full_clouds, triangles):
 def build_argparser():
     ap = argparse.ArgumentParser()
     ap.add_argument("--eval-only", action="store_true")
+    ap.add_argument("--resume", action="store_true", default=True)
+    ap.add_argument("--no-resume", dest="resume", action="store_false")
     ap.add_argument("--seed", type=int, default=None, help="single training seed; default runs 17/42/123")
     ap.add_argument("--split-seed", type=int, default=DEFAULT_SPLIT_SEED)
     ap.add_argument("--cv-seed", type=int, default=DEFAULT_CV_SEED)

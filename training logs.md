@@ -5238,3 +5238,150 @@ To isolate the reproducibility of the **central/nasal + alare landmarks** withou
 
 **Interpretation:** removing the two zygion landmarks lowers Hu's measured intra-annotator error from **2.545 mm** to **1.828 mm**, confirming that the lateral zygion region is the dominant source of human repeatability error in this dataset.
 
+---
+
+## 2026-04-19
+
+### Activity: C01 Ablation — PT C2F without Stage1 conditioning
+
+**Script:** `scripts/training/train_heatmap_joint_hybrid_pt_patch_floor_c01_no_conditioning_kfold.py`
+
+**Experiment ID:** `C01`
+
+#### Protocol
+
+- Dataset: 200 scans（100 patients × 2 scans）
+- Holdout split: patient-based 80/20
+- Fixed protocol seeds: `split_seed = 42`, `cv_seed = 42`
+- Training seeds: `17 / 42 / 123`
+- Stage1 backbone: PT
+- Ablation change: **remove global Stage1 conditioning** from the Stage2 patch refiner
+- Output metrics: `soft-argmax`, `snap-pt`, `snap-mesh`
+
+> This C01 run follows the clean paper-style protocol: **fixed data split + fixed inner-CV + varying training seed only**. Therefore the 3-seed mean ± std reflects training randomness only, not split randomness.
+
+#### Inner-CV Selection Summary
+
+| Train seed | inner-CV val mean (mm) | inner-CV std | selected epochs |
+|---:|---:|---:|---:|
+| 17 | 2.411 | 0.361 | 224 |
+| 42 | 2.441 | 0.367 | 232 |
+| 123 | 2.438 | 0.349 | 217 |
+| **Mean ± Std** | **2.430 ± 0.014** | **0.359** | **224.3** |
+
+#### Holdout Test Results (N=40, mm)
+
+| Train seed | soft-argmax mean | median | P90 | snap-pt mean | median | P90 | snap-mesh mean | median | P90 |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 17 | 2.138 | 1.603 | 4.370 | 2.334 | 2.049 | 4.497 | 2.120 | 1.591 | 4.375 |
+| 42 | 2.168 | 1.567 | 4.417 | 2.328 | 2.032 | 4.315 | 2.151 | 1.561 | 4.424 |
+| 123 | 2.149 | 1.614 | 4.436 | 2.277 | 2.010 | 4.457 | 2.129 | 1.623 | 4.428 |
+| **Mean ± Std** | **2.152 ± 0.012** | **1.595 ± 0.020** | **4.408 ± 0.028** | **2.313 ± 0.025** | **2.030 ± 0.016** | **4.423 ± 0.078** | **2.133 ± 0.013** | **1.592 ± 0.025** | **4.409 ± 0.024** |
+
+#### Per-Landmark Mean Error (soft-argmax / snap-mesh, mm)
+
+| Landmark | soft-argmax mean ± std | snap-mesh mean ± std |
+|---|---:|---:|
+| glabella | 2.439 ± 0.051 | 2.435 ± 0.051 |
+| nasion | 1.429 ± 0.066 | 1.427 ± 0.065 |
+| rhinion | 2.292 ± 0.037 | 2.278 ± 0.034 |
+| nasal_tip | 1.593 ± 0.080 | 1.568 ± 0.086 |
+| subnasale | 1.192 ± 0.024 | 1.178 ± 0.026 |
+| alare_r | 1.430 ± 0.047 | 1.389 ± 0.050 |
+| alare_l | 1.514 ± 0.038 | 1.468 ± 0.038 |
+| zygion_r | 3.766 ± 0.136 | 3.760 ± 0.139 |
+| zygion_l | 3.707 ± 0.126 | 3.699 ± 0.130 |
+
+#### Coarse-to-Fine Improvement
+
+| Landmark | coarse mean ± std | snap-mesh mean ± std | improvement |
+|---|---:|---:|---:|
+| glabella | 5.524 ± 0.237 | 2.435 ± 0.051 | **-3.089 mm** |
+| nasion | 4.877 ± 0.332 | 1.427 ± 0.065 | **-3.451 mm** |
+| rhinion | 4.661 ± 0.417 | 2.278 ± 0.034 | **-2.383 mm** |
+| nasal_tip | 4.957 ± 0.329 | 1.568 ± 0.086 | **-3.389 mm** |
+| subnasale | 4.622 ± 0.458 | 1.178 ± 0.026 | **-3.444 mm** |
+| alare_r | 3.667 ± 0.456 | 1.389 ± 0.050 | **-2.278 mm** |
+| alare_l | 3.984 ± 0.587 | 1.468 ± 0.038 | **-2.516 mm** |
+| zygion_r | 7.924 ± 0.506 | 3.760 ± 0.139 | **-4.165 mm** |
+| zygion_l | 8.276 ± 0.557 | 3.699 ± 0.130 | **-4.577 mm** |
+
+#### Interpretation
+
+1. **C01 is very stable across training seeds.** The final `snap-mesh` result is **2.133 ± 0.013 mm**, with extremely small variance under fixed `split_seed/cv_seed`.
+
+2. **Removing Stage1 conditioning does not break the coarse-to-fine pipeline.** The model still gains strongly from refinement: coarse errors are roughly **4.6–8.3 mm**, while final `snap-mesh` errors fall to **1.18–3.76 mm** depending on landmark.
+
+3. **The hardest landmarks remain the bilateral zygions** (`zygion_r`, `zygion_l` ≈ **3.76 / 3.70 mm**), while the easiest are `subnasale`, `alare_r`, and `nasion` (about **1.18–1.43 mm**).
+
+4. `snap-mesh` is only slightly better than `soft-argmax` (**2.133 vs 2.152 mm**), so most of the performance comes from the learned Stage2 refinement itself rather than the geometric snap step.
+
+5. **Takeaway for the ablation claim:** under this fixed protocol, C01 remains a strong result. So any claim that Stage1 conditioning is beneficial should be judged only by comparing against the fully conditioned model under the **same split / CV / seed policy**, not against older mixed-protocol runs.
+
+#### Files
+
+- `results/paper/C01/C01_pt_patchfloor_no_conditioning_seed17/holdout_summary.json`
+- `results/paper/C01/C01_pt_patchfloor_no_conditioning_seed42/holdout_summary.json`
+- `results/paper/C01/C01_pt_patchfloor_no_conditioning_seed123/holdout_summary.json`
+
+---
+
+## 2026-04-19
+
+### Activity: F02 Paper-Style PT Baseline — Log all 3 seeds (CV-best checkpoint evaluation)
+
+**Script:** `scripts/training/main_script_pointtransformer_kfold.py`
+
+**Experiment ID:** `F02`
+
+#### Reporting Note
+
+- The old PT baseline references around `2.140 mm` are **historical single-seed results** from a different run/protocol.
+- For paper-style reporting, this log should keep the **full 3-seed result**, not a best-seed-only snapshot.
+- Therefore the table below records **all three F02 seeds** using the **`best_from_cv` checkpoint on holdout**, which is the defensible baseline protocol for this script.
+
+#### Protocol
+
+- Dataset: 200 scans（100 patients × 2 scans）
+- Split: patient-based 80/20
+- Inner CV: patient-level 5-fold
+- Seeds: `17 / 42 / 123`
+- Model: PointTransformer-only baseline
+- Evaluation model: **CV-best checkpoint on holdout** (`*_best_from_cv.pth`), not retrain-final
+
+#### Holdout Test Results (N=40, mm)
+
+| Train seed | soft-argmax mean | median | P90 | snap-mesh mean | median | P90 |
+|---:|---:|---:|---:|---:|---:|---:|
+| 17 | 7.048 | 5.501 | 12.100 | 6.356 | 4.762 | 11.588 |
+| 42 | 5.895 | 5.164 | 10.552 | 5.301 | 4.533 | 10.126 |
+| 123 | 5.829 | 5.195 | 9.087 | 4.685 | 4.149 | 8.150 |
+| **Mean ± Std** | **6.257 ± 0.560** | **5.287 ± 0.152** | **10.580 ± 1.230** | **5.447 ± 0.690** | **4.482 ± 0.253** | **9.955 ± 1.409** |
+
+#### Per-Landmark Mean Error (snap-mesh, mm)
+
+| Landmark | mean ± std |
+|---|---:|
+| glabella | 6.023 ± 1.108 |
+| nasion | 4.590 ± 0.830 |
+| rhinion | 3.761 ± 0.055 |
+| nasal_tip | 4.038 ± 0.403 |
+| subnasale | 4.611 ± 0.865 |
+| alare_r | 3.807 ± 1.157 |
+| alare_l | 4.698 ± 0.760 |
+| zygion_r | 8.582 ± 2.471 |
+| zygion_l | 8.913 ± 1.007 |
+
+#### Interpretation
+
+1. The proper 3-seed F02 PT-only baseline is **not** a single best value; it is **5.447 ± 0.690 mm** on `snap-mesh` under the paper-style reporting rule.
+2. Seed variance is non-trivial here, especially at `zygion_r` and `glabella`, so reporting only the best seed would be misleading.
+3. This result confirms that the PT-only baseline is substantially weaker than the later coarse-to-fine PT family, but still clearly better than the old PointNet++ baseline.
+4. Going forward, the training log should prefer **all-seed tables + mean ± std** whenever the experiment was run with a 3-seed protocol.
+
+#### Files
+
+- `results/paper/F02/F02_pt_single_patient80_20_mesh16384_seed17/F02_pt_single_patient80_20_mesh16384_seed17_best_from_cv.pth`
+- `results/paper/F02/F02_pt_single_patient80_20_mesh16384_seed42/F02_pt_single_patient80_20_mesh16384_seed42_best_from_cv.pth`
+- `results/paper/F02/F02_pt_single_patient80_20_mesh16384_seed123/F02_pt_single_patient80_20_mesh16384_seed123_best_from_cv.pth`
+
