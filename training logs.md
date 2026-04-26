@@ -5385,3 +5385,157 @@ To isolate the reproducibility of the **central/nasal + alare landmarks** withou
 - `results/paper/F02/F02_pt_single_patient80_20_mesh16384_seed42/F02_pt_single_patient80_20_mesh16384_seed42_best_from_cv.pth`
 - `results/paper/F02/F02_pt_single_patient80_20_mesh16384_seed123/F02_pt_single_patient80_20_mesh16384_seed123_best_from_cv.pth`
 
+---
+
+## 2026-04-21
+
+### Activity: C02 Ablation — PT C2F with conditioning + serial staged training
+
+**Script:** `scripts/training/train_heatmap_joint_hybrid_pt_patch_floor_c02_conditioning_serial_kfold.py`
+
+**Experiment ID:** `C02`
+
+#### Protocol
+
+- Dataset: 200 scans（100 patients × 2 scans）
+- Holdout split: patient-based 80/20
+- Fixed protocol seeds: `split_seed = 42`, `cv_seed = 42`
+- Training seeds: `17 / 42 / 123`
+- Stage1 backbone: PT
+- Conditioning: **ENABLED**
+- Training scheme: **serial staged**
+  - Phase1: `warmup`
+  - Phase2: `stage2 only`
+  - Phase3: `joint finetune`
+- Output metrics: `soft-argmax`, `snap-pt`, `snap-mesh`
+
+> This C02 run follows the same fixed paper-style protocol as C01, but replaces single-phase curriculum with traditional serial staged training.
+
+#### Inner-CV Selection Summary
+
+| Train seed | inner-CV val mean (mm) | inner-CV std | selected epochs | selected phase epochs |
+|---:|---:|---:|---:|---|
+| 17 | 2.530 | 0.366 | 285 | 120 / 120 / 45 |
+| 42 | 2.549 | 0.375 | 274 | 120 / 120 / 34 |
+| 123 | 2.501 | 0.397 | 220 | 120 / 100 / 0 |
+| **Mean ± Std** | **2.527 ± 0.020** | **0.380** | **259.7** | — |
+
+#### Holdout Test Results (N=40, mm)
+
+| Train seed | soft-argmax mean | median | P90 | snap-pt mean | median | P90 | snap-mesh mean | median | P90 |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 17 | 2.181 | 1.625 | 4.317 | 2.300 | 1.959 | 4.765 | 2.155 | 1.616 | 4.311 |
+| 42 | 2.146 | 1.679 | 4.567 | 2.267 | 2.022 | 4.600 | 2.127 | 1.639 | 4.555 |
+| 123 | 2.184 | 1.630 | 4.563 | 2.292 | 2.003 | 4.449 | 2.163 | 1.606 | 4.552 |
+| **Mean ± Std** | **2.170 ± 0.017** | **1.645 ± 0.024** | **4.482 ± 0.117** | **2.286 ± 0.014** | **1.995 ± 0.026** | **4.605 ± 0.129** | **2.149 ± 0.015** | **1.620 ± 0.014** | **4.472 ± 0.114** |
+
+#### Per-Landmark Mean Error (soft-argmax / snap-mesh, mm)
+
+| Landmark | soft-argmax mean ± std | snap-mesh mean ± std |
+|---|---:|---:|
+| glabella | 2.437 ± 0.169 | 2.432 ± 0.169 |
+| nasion | 1.928 ± 0.029 | 1.926 ± 0.026 |
+| rhinion | 2.222 ± 0.131 | 2.208 ± 0.133 |
+| nasal_tip | 1.192 ± 0.093 | 1.155 ± 0.095 |
+| subnasale | 1.661 ± 0.188 | 1.626 ± 0.180 |
+| alare_r | 1.491 ± 0.086 | 1.456 ± 0.087 |
+| alare_l | 1.510 ± 0.024 | 1.466 ± 0.028 |
+| zygion_r | 3.689 ± 0.058 | 3.678 ± 0.061 |
+| zygion_l | 3.404 ± 0.079 | 3.391 ± 0.081 |
+
+#### Coarse-to-Fine Improvement
+
+| Landmark | coarse mean ± std | snap-mesh mean ± std | improvement |
+|---|---:|---:|---:|
+| glabella | 6.529 ± 0.383 | 2.432 ± 0.169 | **-4.096 mm** |
+| nasion | 6.030 ± 0.243 | 1.926 ± 0.026 | **-4.104 mm** |
+| rhinion | 5.899 ± 0.392 | 2.208 ± 0.133 | **-3.691 mm** |
+| nasal_tip | 6.263 ± 0.339 | 1.155 ± 0.095 | **-5.107 mm** |
+| subnasale | 6.100 ± 0.410 | 1.626 ± 0.180 | **-4.475 mm** |
+| alare_r | 4.941 ± 0.370 | 1.456 ± 0.087 | **-3.485 mm** |
+| alare_l | 5.256 ± 0.176 | 1.466 ± 0.028 | **-3.791 mm** |
+| zygion_r | 9.120 ± 0.186 | 3.678 ± 0.061 | **-5.442 mm** |
+| zygion_l | 9.377 ± 0.173 | 3.391 ± 0.081 | **-5.986 mm** |
+
+#### Interpretation
+
+1. **C02 is also highly stable across seeds.** The final `snap-mesh` result is **2.149 ± 0.015 mm**, with small seed variance under fixed `split_seed/cv_seed`.
+
+2. **Serial staged training is valid and effective**, but it does **not** outperform the current C01 result on this protocol. Compared with C01 `snap-mesh = 2.133 ± 0.013 mm`, C02 is slightly worse by about **0.016 mm**.
+
+3. The model still shows a clear **coarse-to-fine gain**: coarse errors are roughly **4.9–9.4 mm**, while final `snap-mesh` drops to **1.16–3.68 mm**.
+
+4. The hardest landmarks remain `zygion_r` / `zygion_l`, while `nasal_tip`, `alare_r`, `alare_l`, and `nasion` are substantially easier.
+
+5. `snap-mesh` is again only slightly better than `soft-argmax` (**2.149 vs 2.170 mm**), indicating that most of the accuracy comes from the learned refinement itself rather than geometric snap.
+
+6. One protocol detail is worth noting: for **seed123**, the selected final budget mapped to **120 / 100 / 0**, meaning the final retrain stopped before entering the joint phase. This is not a bug; it is the expected consequence of selecting the final training budget by inner-CV best validation epoch and then mapping it onto the staged schedule by prefix truncation.
+
+#### Files
+
+- `results/paper/C02/C02_pt_patchfloor_conditioning_serial_seed17/holdout_summary.json`
+- `results/paper/C02/C02_pt_patchfloor_conditioning_serial_seed42/holdout_summary.json`
+- `results/paper/C02/C02_pt_patchfloor_conditioning_serial_seed123/holdout_summary.json`
+
+---
+
+## C03 — 无 Patch 半径约束消融（Pure Top-K KNN Patch）
+
+**脚本：** `scripts/training/train_heatmap_joint_hybrid_pt_patch_floor_c03_no_patch_radius_kfold.py`
+**配置：** `--safe-mode --batch-size 1 --eval-batch-size 1 --patch-points 256`
+**消融内容：** 移除 patch 采样半径约束，改为纯全局 top-K 最近邻
+
+---
+
+### seed=42（2026-04-24）
+
+#### Inner CV（第1折，train=128 / val=32）
+
+| 指标 | 数值 |
+|------|------|
+| epochs | 320 |
+| best val soft-argmax | **3.708 mm** |
+| val @ ep200 | 3.890 mm |
+| val @ ep260 | 3.778 mm |
+| val @ ep320 | 3.757 mm |
+
+训练收敛正常；约 ep200 后 val 误差下降至 ~3.8 mm 并趋于平稳。
+
+#### Holdout Test Results（N=40，seed=42 单种子）
+
+| 指标 | coarse | soft-argmax | snap-pt | snap-mesh |
+|------|-------:|------------:|--------:|----------:|
+| **整体均值** | — | **3.042 mm** | 3.141 mm | **3.038 mm** |
+| 中位数 | — | 2.533 mm | 2.685 mm | 2.519 mm |
+| P90 | — | 5.731 mm | 5.992 mm | 5.751 mm |
+
+#### Per-Landmark（soft-argmax / snap-mesh，mm）
+
+| 地标 | coarse | soft-argmax | snap-mesh |
+|------|-------:|------------:|----------:|
+| glabella | 4.912 | 3.559 | 3.558 |
+| nasion | 4.267 | 2.313 | 2.316 |
+| rhinion | 4.199 | 2.972 | 2.976 |
+| nasal_tip | 4.416 | 2.259 | 2.262 |
+| subnasale | 4.402 | 1.978 | 1.940 |
+| alare_r | 3.500 | 1.918 | 1.903 |
+| alare_l | 3.702 | 2.322 | 2.325 |
+| zygion_r | 6.578 | 4.994 | 4.999 |
+| zygion_l | 6.906 | 5.064 | 5.066 |
+
+#### 初步观察
+
+- seed=42 全程未崩溃（`--safe-mode --batch-size 1 --patch-points 256`）
+- 整体 snap-mesh **3.038 mm**，明显弱于 C01（2.133 mm）和 C02（2.149 mm）
+- 颧点（zygion_r/l）误差最大（~5.0 mm），符合预期——纯 KNN 无半径约束对远离面部中心的点约束更难
+- 鼻翼/鼻尖/subnasale 表现较好（~1.9–2.3 mm）
+- 需完成 seed=17 和 seed=123 后计算三种子平均值
+
+#### Files
+
+- `results/paper/C03/C03_pt_patchfloor_no_patch_radius_seed42/C03_pt_patchfloor_no_patch_radius_seed42_inner1.pth`
+- `results/paper/C03/C03_pt_patchfloor_no_patch_radius_seed42/C03_pt_patchfloor_no_patch_radius_seed42_final.pth`
+- `results/paper/C03/C03_pt_patchfloor_no_patch_radius_seed42/innercv_summary.json`
+- `results/paper/C03/C03_pt_patchfloor_no_patch_radius_seed42/final_eval.json`
+- `results/paper/C03/C03_pt_patchfloor_no_patch_radius_seed42/holdout_summary.json`
+
