@@ -853,6 +853,7 @@ def render_heatmap_patch(
     show_face_context: bool,
     show_boundary: bool,
     local_zoom: float,
+    show_target_point: bool = True,
 ):
     if not (0 <= int(landmark_idx) < len(LANDMARK_NAMES)):
         raise ValueError(f"landmark_idx must be in [0, {len(LANDMARK_NAMES)-1}]")
@@ -927,7 +928,8 @@ def render_heatmap_patch(
     sphere_radius = max(radius * 0.09 * sphere_scale, 0.8)
     renderer.AddActor(make_sphere_actor(coarse_display, sphere_radius, COARSE_COLOR))
     target_color = (0.16, 0.70, 0.28) if target_source == "gt" else (0.10, 0.45, 0.95)
-    renderer.AddActor(make_sphere_actor(target_display, sphere_radius * 0.90, target_color))
+    if show_target_point:
+        renderer.AddActor(make_sphere_actor(target_display, sphere_radius * 0.90, target_color))
 
     setup_local_patch_camera(renderer, patch_points, coarse_normal, radius, local_zoom=local_zoom)
 
