@@ -353,14 +353,39 @@ def compute_heatmap_scores(
     return vals, "gaussian"
 
 
-def make_residual_tube_actor(start: np.ndarray, end: np.ndarray, color=(0.40, 0.10, 0.10), radius: float = 0.18):
+def make_residual_tube_actor(
+    start: np.ndarray,
+    end: np.ndarray,
+    color=(0.40, 0.10, 0.10),
+    radius: float = 0.18,
+    sphere_radius: float = 0.0,
+    normal: np.ndarray | None = None,
+    lift: float = 0.0,
+):
     direction = np.asarray(end, dtype=np.float32) - np.asarray(start, dtype=np.float32)
-    if float(np.linalg.norm(direction)) < 1e-6:
+    length = float(np.linalg.norm(direction))
+    if length < 1e-6:
         return None
+    direction = direction / length
+
+    start_vis = np.asarray(start, dtype=np.float32).copy()
+    end_vis = np.asarray(end, dtype=np.float32).copy()
+    if length > 2.0 * float(sphere_radius):
+        trim = float(sphere_radius) * 0.65
+        start_vis = start_vis + direction * trim
+        end_vis = end_vis - direction * trim
+
+    if normal is not None and float(lift) != 0.0:
+        lift_vec = np.asarray(normal, dtype=np.float32)
+        lift_norm = float(np.linalg.norm(lift_vec))
+        if lift_norm > 1e-8:
+            lift_vec = lift_vec / lift_norm * float(lift)
+            start_vis = start_vis + lift_vec
+            end_vis = end_vis + lift_vec
 
     line = vtk.vtkLineSource()
-    line.SetPoint1(float(start[0]), float(start[1]), float(start[2]))
-    line.SetPoint2(float(end[0]), float(end[1]), float(end[2]))
+    line.SetPoint1(float(start_vis[0]), float(start_vis[1]), float(start_vis[2]))
+    line.SetPoint2(float(end_vis[0]), float(end_vis[1]), float(end_vis[2]))
     line.Update()
 
     tube = vtk.vtkTubeFilter()
@@ -682,7 +707,13 @@ def make_sphere_actor(center: np.ndarray, radius: float, color: tuple[float, flo
     return actor
 
 
-def setup_local_patch_camera(renderer: vtk.vtkRenderer, patch_points: np.ndarray, local_normal: np.ndarray, radius: float):
+def setup_local_patch_camera(
+    renderer: vtk.vtkRenderer,
+    patch_points: np.ndarray,
+    local_normal: np.ndarray,
+    radius: float,
+    local_zoom: float = 1.0,
+):
     patch_centroid = patch_points.mean(axis=0)
     patch_bbox = patch_points.max(axis=0) - patch_points.min(axis=0)
     patch_scale = float(np.max(patch_bbox))
@@ -693,7 +724,28 @@ def setup_local_patch_camera(renderer: vtk.vtkRenderer, patch_points: np.ndarray
     cam.SetFocalPoint(*patch_centroid)
     cam.SetViewUp(float(tangent_y[0]), float(tangent_y[1]), float(tangent_y[2]))
     cam.ParallelProjectionOn()
-    cam.SetParallelScale(max(patch_scale * 0.65, float(radius) * 1.3))
+    base_scale = max(patch_scale * 0.65, float(radius) * 1.3)
+    cam.SetParallelScale(base_scale / max(float(local_zoom), 1e-6))
+    renderer.ResetCameraClippingRange()
+
+
+def setup_residual_closeup_camera(
+    renderer: vtk.vtkRenderer,
+    coarse_display: np.ndarray,
+    target_display: np.ndarray,
+    local_normal: np.ndarray,
+    radius: float,
+    local_zoom: float = 1.0,
+):
+    focus = 0.5 * (np.asarray(coarse_display, dtype=np.float32) + np.asarray(target_display, dtype=np.float32))
+    _tangent_x, tangent_y, n = make_tangent_basis(local_normal)
+
+    cam = renderer.GetActiveCamera()
+    cam.SetPosition(*(focus + n * (float(radius) * 3.0)))
+    cam.SetFocalPoint(*focus)
+    cam.SetViewUp(float(tangent_y[0]), float(tangent_y[1]), float(tangent_y[2]))
+    cam.ParallelProjectionOn()
+    cam.SetParallelScale((float(radius) * 0.38) / max(float(local_zoom), 1e-6))
     renderer.ResetCameraClippingRange()
 
 
@@ -800,6 +852,7 @@ def render_heatmap_patch(
     show_arrow: bool,
     show_face_context: bool,
     show_boundary: bool,
+    local_zoom: float,
 ):
     if not (0 <= int(landmark_idx) < len(LANDMARK_NAMES)):
         raise ValueError(f"landmark_idx must be in [0, {len(LANDMARK_NAMES)-1}]")
@@ -866,17 +919,17 @@ def render_heatmap_patch(
             )
         )
 
-    sphere_radius = max(radius * 0.09 * sphere_scale, 0.8)
-    renderer.AddActor(make_sphere_actor(coarse_display, sphere_radius, COARSE_COLOR))
-    target_color = (0.16, 0.70, 0.28) if target_source == "gt" else (0.10, 0.45, 0.95)
-    renderer.AddActor(make_sphere_actor(target_display, sphere_radius * 0.90, target_color))
-
     if show_arrow:
         tube = make_residual_tube_actor(coarse_display, target_display, color=(0.40, 0.12, 0.12), radius=max(radius * 0.030, 0.14))
         if tube is not None:
             renderer.AddActor(tube)
 
-    setup_local_patch_camera(renderer, patch_points, coarse_normal, radius)
+    sphere_radius = max(radius * 0.09 * sphere_scale, 0.8)
+    renderer.AddActor(make_sphere_actor(coarse_display, sphere_radius, COARSE_COLOR))
+    target_color = (0.16, 0.70, 0.28) if target_source == "gt" else (0.10, 0.45, 0.95)
+    renderer.AddActor(make_sphere_actor(target_display, sphere_radius * 0.90, target_color))
+
+    setup_local_patch_camera(renderer, patch_points, coarse_normal, radius, local_zoom=local_zoom)
 
     window = vtk.vtkRenderWindow()
     window.SetWindowName(f"heatmap_patch - {sample} - lm{landmark_idx:02d}")
@@ -916,6 +969,8 @@ def render_refined_overlay(
     sphere_scale: float,
     show_boundary: bool,
     show_face_context: bool,
+    local_zoom: float,
+    focus_on_residual: bool,
 ):
     if not (0 <= int(landmark_idx) < len(LANDMARK_NAMES)):
         raise ValueError(f"landmark_idx must be in [0, {len(LANDMARK_NAMES)-1}]")
@@ -974,16 +1029,34 @@ def render_refined_overlay(
             )
         )
 
-    sphere_radius = max(radius * 0.09 * sphere_scale, 0.8)
+    sphere_radius = max(radius * 0.045 * sphere_scale, 0.35)
+    tube = make_residual_tube_actor(
+        coarse_display,
+        target_display,
+        color=(0.02, 0.02, 0.02),
+        radius=max(radius * 0.025, 0.08),
+        sphere_radius=sphere_radius,
+        normal=coarse_normal,
+        lift=max(radius * 0.025, 0.10),
+    )
+    if tube is not None:
+        renderer.AddActor(tube)
+
     renderer.AddActor(make_sphere_actor(coarse_display, sphere_radius, COARSE_COLOR))
     target_color = (0.16, 0.70, 0.28) if target_source == "gt" else (0.10, 0.45, 0.95)
     renderer.AddActor(make_sphere_actor(target_display, sphere_radius * 0.90, target_color))
 
-    tube = make_residual_tube_actor(coarse_display, target_display, color=(0.40, 0.12, 0.12), radius=max(radius * 0.030, 0.14))
-    if tube is not None:
-        renderer.AddActor(tube)
-
-    setup_local_patch_camera(renderer, patch_points, coarse_normal, radius)
+    if focus_on_residual:
+        setup_residual_closeup_camera(
+            renderer,
+            coarse_display,
+            target_display,
+            coarse_normal,
+            radius,
+            local_zoom=local_zoom,
+        )
+    else:
+        setup_local_patch_camera(renderer, patch_points, coarse_normal, radius, local_zoom=local_zoom)
 
     window = vtk.vtkRenderWindow()
     window.SetWindowName(f"refined_overlay - {sample} - lm{landmark_idx:02d}")
@@ -1027,6 +1100,8 @@ def main():
     ap.add_argument("--show-arrow", action="store_true")
     ap.add_argument("--hide-boundary", action="store_true")
     ap.add_argument("--show-face-context", action="store_true")
+    ap.add_argument("--local-zoom", type=float, default=1.0)
+    ap.add_argument("--focus-on-residual", action="store_true")
     ap.add_argument("--screenshot", default="")
     args = ap.parse_args()
 
@@ -1051,6 +1126,7 @@ def main():
                 show_arrow=bool(args.show_arrow),
                 show_face_context=bool(args.show_face_context),
                 show_boundary=not bool(args.hide_boundary),
+                local_zoom=args.local_zoom,
             )
         elif args.render_mode == "refined_overlay":
             render_refined_overlay(
@@ -1061,6 +1137,8 @@ def main():
                 sphere_scale=args.sphere_scale,
                 show_boundary=not bool(args.hide_boundary),
                 show_face_context=bool(args.show_face_context),
+                local_zoom=args.local_zoom,
+                focus_on_residual=bool(args.focus_on_residual),
             )
         else:
             render_sample(
