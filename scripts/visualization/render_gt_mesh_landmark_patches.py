@@ -490,6 +490,104 @@ def make_projected_patch_disk_actor(
     return actor
 
 
+def build_projected_patch_disk_polydata(
+    full_mesh_poly: vtk.vtkPolyData,
+    full_points: np.ndarray,
+    center: np.ndarray,
+    normal: np.ndarray,
+    radius: float,
+    n_rings: int = 16,
+    n_segments: int = 200,
+):
+    tangent_x, tangent_y, n = make_tangent_basis(normal)
+
+    locator = vtk.vtkCellLocator()
+    locator.SetDataSet(full_mesh_poly)
+    locator.BuildLocator()
+
+    offset = max(float(radius) * 0.012, 0.08)
+    points: list[np.ndarray] = []
+    ring_start_ids: list[int] = []
+
+    def project_point(p: np.ndarray) -> np.ndarray:
+        closest_point = [0.0, 0.0, 0.0]
+        cell_id = vtk.reference(0)
+        sub_id = vtk.reference(0)
+        dist2 = vtk.reference(0.0)
+        locator.FindClosestPoint(p, closest_point, cell_id, sub_id, dist2)
+        return np.asarray(closest_point, dtype=np.float32)
+
+    points.append(project_point(np.asarray(center, dtype=np.float32)))
+
+    for ring_idx in range(1, int(n_rings) + 1):
+        ring_start_ids.append(len(points))
+        ring_radius = float(radius) * ring_idx / float(n_rings)
+        for seg_idx in range(int(n_segments)):
+            theta = (2.0 * np.pi * seg_idx) / float(n_segments)
+            p = (
+                np.asarray(center, dtype=np.float32)
+                + ring_radius * np.cos(theta) * tangent_x
+                + ring_radius * np.sin(theta) * tangent_y
+            )
+            points.append(project_point(p.astype(np.float32)))
+
+    points_arr = np.asarray(points, dtype=np.float32)
+    if points_arr.shape[0] > 1:
+        for _ in range(3):
+            for ring_idx in range(int(n_rings)):
+                start = ring_start_ids[ring_idx]
+                end = start + int(n_segments)
+                ring_pts = points_arr[start:end].copy()
+                prev_pts = np.roll(ring_pts, 1, axis=0)
+                next_pts = np.roll(ring_pts, -1, axis=0)
+                points_arr[start:end] = 0.5 * ring_pts + 0.25 * prev_pts + 0.25 * next_pts
+    points_arr = points_arr + n.reshape(1, 3) * float(offset)
+
+    nearest_mesh_idx = np.argmin(
+        np.linalg.norm(full_points[:, None, :] - points_arr[None, :, :], axis=2),
+        axis=0,
+    ).astype(np.int64)
+
+    polys = vtk.vtkCellArray()
+
+    first_ring_start = ring_start_ids[0]
+    for seg_idx in range(int(n_segments)):
+        tri_cell = vtk.vtkTriangle()
+        tri_cell.GetPointIds().SetId(0, 0)
+        tri_cell.GetPointIds().SetId(1, first_ring_start + seg_idx)
+        tri_cell.GetPointIds().SetId(2, first_ring_start + ((seg_idx + 1) % int(n_segments)))
+        polys.InsertNextCell(tri_cell)
+
+    for ring_idx in range(int(n_rings) - 1):
+        inner_start = ring_start_ids[ring_idx]
+        outer_start = ring_start_ids[ring_idx + 1]
+        for seg_idx in range(int(n_segments)):
+            inner0 = inner_start + seg_idx
+            inner1 = inner_start + ((seg_idx + 1) % int(n_segments))
+            outer0 = outer_start + seg_idx
+            outer1 = outer_start + ((seg_idx + 1) % int(n_segments))
+
+            tri_a = vtk.vtkTriangle()
+            tri_a.GetPointIds().SetId(0, inner0)
+            tri_a.GetPointIds().SetId(1, outer0)
+            tri_a.GetPointIds().SetId(2, outer1)
+            polys.InsertNextCell(tri_a)
+
+            tri_b = vtk.vtkTriangle()
+            tri_b.GetPointIds().SetId(0, inner0)
+            tri_b.GetPointIds().SetId(1, outer1)
+            tri_b.GetPointIds().SetId(2, inner1)
+            polys.InsertNextCell(tri_b)
+
+    vtk_points = vtk.vtkPoints()
+    vtk_points.SetData(vtk_np.numpy_to_vtk(points_arr.astype(np.float32), deep=True))
+
+    poly = vtk.vtkPolyData()
+    poly.SetPoints(vtk_points)
+    poly.SetPolys(polys)
+    return poly, points_arr, nearest_mesh_idx
+
+
 def make_projected_smooth_patch_boundary_actor(
     full_mesh_poly: vtk.vtkPolyData,
     center: np.ndarray,
@@ -701,6 +799,7 @@ def render_heatmap_patch(
     sphere_scale: float,
     show_arrow: bool,
     show_face_context: bool,
+    show_boundary: bool,
 ):
     if not (0 <= int(landmark_idx) < len(LANDMARK_NAMES)):
         raise ValueError(f"landmark_idx must be in [0, {len(LANDMARK_NAMES)-1}]")
@@ -726,7 +825,15 @@ def render_heatmap_patch(
 
     target_point, target_source = load_target_landmark(project_root, sample, int(landmark_idx), gt)
     target_display = target_point.astype(np.float32) + coarse_normal * display_offset
-    patch_points, patch_tri, patch_global_idx = extract_local_patch(pc, tri, coarse_center, coarse_normal, radius)
+    patch_poly, patch_points, patch_global_idx = build_projected_patch_disk_polydata(
+        full_mesh_poly=full_mesh_poly,
+        full_points=pc,
+        center=coarse_center,
+        normal=coarse_normal,
+        radius=radius,
+        n_rings=16,
+        n_segments=200,
+    )
     scores, _score_source = compute_heatmap_scores(
         project_root,
         sample,
@@ -736,7 +843,9 @@ def render_heatmap_patch(
         target_point.astype(np.float32),
         radius,
     )
-    patch_poly = build_polydata_with_point_scalars(patch_points, patch_tri, scores)
+    vtk_scores = vtk_np.numpy_to_vtk(np.asarray(scores, dtype=np.float32), deep=True, array_type=vtk.VTK_FLOAT)
+    vtk_scores.SetName("Heatmap")
+    patch_poly.GetPointData().SetScalars(vtk_scores)
 
     renderer = vtk.vtkRenderer()
     renderer.SetBackground(1.0, 1.0, 1.0)
@@ -745,6 +854,17 @@ def render_heatmap_patch(
         face_actor.GetProperty().SetOpacity(0.15)
         renderer.AddActor(face_actor)
     renderer.AddActor(make_heatmap_patch_actor(patch_poly))
+    if show_boundary:
+        renderer.AddActor(
+            make_projected_smooth_patch_boundary_actor(
+                full_mesh_poly=full_mesh_poly,
+                center=coarse_center,
+                normal=coarse_normal,
+                radius=radius,
+                tube_radius=max(float(radius) * 0.026, 0.12),
+                n_points=200,
+            )
+        )
 
     sphere_radius = max(radius * 0.09 * sphere_scale, 0.8)
     renderer.AddActor(make_sphere_actor(coarse_display, sphere_radius, COARSE_COLOR))
@@ -930,6 +1050,7 @@ def main():
                 sphere_scale=args.sphere_scale,
                 show_arrow=bool(args.show_arrow),
                 show_face_context=bool(args.show_face_context),
+                show_boundary=not bool(args.hide_boundary),
             )
         elif args.render_mode == "refined_overlay":
             render_refined_overlay(
