@@ -5385,6 +5385,33 @@ To isolate the reproducibility of the **central/nasal + alare landmarks** withou
 - `results/paper/F02/F02_pt_single_patient80_20_mesh16384_seed42/F02_pt_single_patient80_20_mesh16384_seed42_best_from_cv.pth`
 - `results/paper/F02/F02_pt_single_patient80_20_mesh16384_seed123/F02_pt_single_patient80_20_mesh16384_seed123_best_from_cv.pth`
 
+#### Supplementary Re-evaluation: F02 seed=42 `retrain_fulltrain_final` with snap-pt
+
+> Run via `scripts/eval_f02_snap_pt.py` using the full-train checkpoint. Results differ from above (which uses `best_from_cv`).
+
+**Checkpoint:** `F02_pt_single_patient80_20_mesh16384_seed42_retrain_fulltrain_final.pth`  
+**Test set:** N=40 (same seed=42 random-state 80/20 holdout)
+
+| Metric | mean | median | P90 |
+|---|---:|---:|---:|
+| soft-argmax (direct regression) | 18.784 | 17.693 | 29.820 |
+| snap-pt (nearest) | 11.010 | 10.144 | 20.496 |
+| snap-mesh | 10.973 | 10.279 | 20.525 |
+
+| Landmark | soft-argmax | snap-pt | snap-mesh |
+|---|---:|---:|---:|
+| glabella | 26.916 | 16.923 | 16.874 |
+| nasion | 18.783 | 14.493 | 14.646 |
+| rhinion | 16.286 | 4.222 | 4.085 |
+| nasal_tip | 21.284 | 4.199 | 4.095 |
+| subnasale | 14.145 | 10.747 | 10.516 |
+| alare_r | 17.439 | 6.513 | 6.465 |
+| alare_l | 7.884 | 7.257 | 7.375 |
+| zygion_r | 31.278 | 21.944 | 21.901 |
+| zygion_l | 15.043 | 12.792 | 12.802 |
+
+> Note: the `retrain_fulltrain_final` checkpoint is worse than `best_from_cv` here (10.95 vs 5.30 mm snap-mesh at seed=42), indicating overfitting during full-train. For paper reporting, prefer `best_from_cv`.
+
 ---
 
 ## 2026-04-21
