@@ -16,6 +16,7 @@ import threading
 import traceback
 import importlib
 import zlib
+import csv
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -31,6 +32,12 @@ LM_TAG_COLORS = {
     "refined": (255, 50, 50),
     "snapped": (30, 220, 255),
     "gt": (50, 255, 70),
+}
+
+LAYER_DISPLAY_NAMES = {
+    "pred": "soft_argmax",
+    "snapped": "snap_mesh",
+    "gt": "ground_truth",
 }
 
 LANDMARK_ORDER = [
@@ -667,6 +674,128 @@ def load_landmarks_for_sample(project_root: Path, sample: str) -> tuple[dict[str
     return {}, ""
 
 
+def infer_patient_id(sample: str) -> str:
+    return sample.split("_")[0] if "_" in sample else sample
+
+
+def load_gt_landmark_map(project_root: Path, sample: str) -> dict[str, np.ndarray]:
+    lm_path = project_root / "data" / "pointcloud" / sample / "nose_landmarks.npy"
+    if not lm_path.exists():
+        return {}
+    lm = np.load(str(lm_path)).astype(np.float32)
+    if lm.ndim == 1:
+        lm = lm.reshape(-1, 3)
+    if lm.shape[0] < len(LANDMARK_ORDER):
+        return {}
+    gt9 = lm[-len(LANDMARK_ORDER):]
+    return {name: gt9[idx].astype(np.float32) for idx, name in enumerate(LANDMARK_ORDER)}
+
+
+def _put_named_landmark(dst: dict[str, dict[str, np.ndarray]], tag: str, landmark: str, point: np.ndarray) -> None:
+    dst.setdefault(tag, {})[landmark] = np.asarray(point, dtype=np.float32).reshape(3)
+
+
+def load_named_landmarks_for_sample(project_root: Path, sample: str) -> tuple[dict[str, dict[str, np.ndarray]], str]:
+    """Load landmark coordinates by layer/tag and landmark name for CSV export."""
+    out: dict[str, dict[str, np.ndarray]] = {}
+    sources: list[str] = []
+
+    gt_map = load_gt_landmark_map(project_root, sample)
+    if gt_map:
+        out["gt"] = gt_map
+        sources.append("data/pointcloud/nose_landmarks.npy")
+
+    dir_9lm = project_root / "results" / "predicted_points_9landmarks" / sample
+    if dir_9lm.exists():
+        pattern = re.compile(r"^lm(\d+)_(.+)_(coarse|refined|snapped|gt)\.xyz$", re.IGNORECASE)
+        found = False
+        for f in sorted(dir_9lm.glob("*.xyz")):
+            m = pattern.match(f.name)
+            if not m:
+                continue
+            idx = int(m.group(1))
+            lm_name = m.group(2).lower()
+            raw_tag = m.group(3).lower()
+            tag = "pred" if raw_tag == "refined" else raw_tag
+            if idx < len(LANDMARK_ORDER):
+                lm_name = LANDMARK_ORDER[idx]
+            _put_named_landmark(out, tag, lm_name, read_xyz_file(f)[0])
+            found = True
+        if found:
+            sources.append(str(dir_9lm))
+
+    dir_stage2 = project_root / "results" / "predicted_points_stage2"
+    stage2_files = {
+        "coarse": dir_stage2 / f"{sample}_coarse.xyz",
+        "pred": dir_stage2 / f"{sample}_predicted.xyz",
+        "snapped": dir_stage2 / f"{sample}_predicted_snapped.xyz",
+        "gt": dir_stage2 / f"{sample}_ground_truth.xyz",
+    }
+    found_stage2 = False
+    for tag, p in stage2_files.items():
+        if not p.exists():
+            continue
+        pts = read_xyz_file(p).astype(np.float32)
+        for idx, point in enumerate(pts[:len(LANDMARK_ORDER)]):
+            _put_named_landmark(out, tag, LANDMARK_ORDER[idx], point)
+        found_stage2 = True
+    if found_stage2:
+        sources.append(str(dir_stage2))
+
+    dir_all = project_root / "results" / "predicted_points_all_landmarks_heatmap"
+    if dir_all.exists():
+        suffix_map = {
+            "coarse": "_coarse.xyz",
+            "pred": "_predicted.xyz",
+            "snapped": "_predicted_snapped.xyz",
+            "gt": "_ground_truth.xyz",
+        }
+        found_all = False
+        for lm_name in LANDMARK_ORDER:
+            base = f"{sample}_{lm_name}"
+            for tag, suffix in suffix_map.items():
+                p = dir_all / f"{base}{suffix}"
+                if not p.exists():
+                    continue
+                _put_named_landmark(out, tag, lm_name, read_xyz_file(p)[0])
+                found_all = True
+        if found_all:
+            sources.append(str(dir_all))
+
+    return out, "; ".join(dict.fromkeys(sources))
+
+
+def collect_landmark_coordinate_records(
+    project_root: Path,
+    sample: str,
+    selected_landmarks: set[str],
+    selected_tags: list[str],
+) -> tuple[list[dict[str, object]], str]:
+    lm_sets, source = load_named_landmarks_for_sample(project_root, sample)
+    split_patient = infer_patient_id(sample)
+    records: list[dict[str, object]] = []
+    for lm_idx, lm_name in enumerate(LANDMARK_ORDER):
+        if lm_name not in selected_landmarks:
+            continue
+        for tag in selected_tags:
+            pt = lm_sets.get(tag, {}).get(lm_name)
+            if pt is None:
+                continue
+            layer = LAYER_DISPLAY_NAMES.get(tag, tag)
+            records.append({
+                "patient_id": split_patient,
+                "sample": sample,
+                "layer": layer,
+                "landmark_index": lm_idx,
+                "landmark": lm_name,
+                "x": float(pt[0]),
+                "y": float(pt[1]),
+                "z": float(pt[2]),
+                "source": source,
+            })
+    return records, source
+
+
 def load_landmark_points(sample_pred_dir: Path) -> tuple[np.ndarray, np.ndarray]:
     if not sample_pred_dir.exists():
         return np.empty((0, 3), dtype=np.float32), np.empty((0, 3), dtype=np.uint8)
@@ -998,9 +1127,9 @@ class PreviewPopupApp:
         toggles.pack(fill=tk.X, pady=(0, 8))
         ttk.Checkbutton(toggles, text="Show Landmarks", variable=self.show_landmarks_var, command=self._schedule_rerender).pack(side=tk.LEFT)
         ttk.Separator(toggles, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=(10, 10))
-        ttk.Checkbutton(toggles, text="Final", variable=self.show_pred_var, command=self._schedule_rerender).pack(side=tk.LEFT)
-        ttk.Checkbutton(toggles, text="Snapped", variable=self.show_snapped_var, command=self._schedule_rerender).pack(side=tk.LEFT, padx=(8, 0))
-        ttk.Checkbutton(toggles, text="GT", variable=self.show_gt_var, command=self._schedule_rerender).pack(side=tk.LEFT, padx=(8, 0))
+        ttk.Checkbutton(toggles, text="soft_argmax", variable=self.show_pred_var, command=self._schedule_rerender).pack(side=tk.LEFT)
+        ttk.Checkbutton(toggles, text="snap_mesh", variable=self.show_snapped_var, command=self._schedule_rerender).pack(side=tk.LEFT, padx=(8, 0))
+        ttk.Checkbutton(toggles, text="ground_truth", variable=self.show_gt_var, command=self._schedule_rerender).pack(side=tk.LEFT, padx=(8, 0))
 
         landmark_box = ttk.LabelFrame(shell, text="Specific Landmarks", padding=12)
         landmark_box.pack(fill=tk.X, pady=(0, 10))
@@ -1175,7 +1304,7 @@ def add_sample_scene(
             )
             visible_count += 1
         if visible_count > 0:
-            legend_lines.append(f"{tag}: {visible_count}")
+            legend_lines.append(f"{LAYER_DISPLAY_NAMES.get(tag, tag)}: {visible_count}")
 
     enabled_list = [lm for lm in LANDMARK_ORDER if lm in enabled_landmarks]
     if not enabled_list:
@@ -1327,6 +1456,7 @@ class TrainingResultVTKGui:
         ttk.Button(action_bar, text="Render in GUI", command=self.view_selected, style="Accent.TButton").pack(side=tk.LEFT)
         ttk.Button(action_bar, text="Predict (Hybrid PT+Patch)", command=self.predict_selected_hybrid, style="Success.TButton").pack(side=tk.LEFT, padx=(8, 0))
         ttk.Button(action_bar, text="Export VTK (.vtp)", command=self.export_selected, style="Quiet.TButton").pack(side=tk.LEFT, padx=(8, 0))
+        ttk.Button(action_bar, text="Export Coordinates (.csv)", command=self.export_selected_landmark_coordinates, style="Quiet.TButton").pack(side=tk.LEFT, padx=(8, 0))
 
         hybrid_box = ttk.LabelFrame(main, text="Model Path · Hybrid PT+Patch Floor", padding=12)
         hybrid_box.pack(fill=tk.X, pady=(10, 0))
@@ -1351,9 +1481,9 @@ class TrainingResultVTKGui:
         toggles.pack(side=tk.LEFT, fill=tk.X, expand=True)
         ttk.Checkbutton(toggles, text="Show Landmarks", variable=self.show_landmarks_var, command=self.rerender_selected_if_any).pack(side=tk.LEFT)
         ttk.Separator(toggles, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=(10, 10))
-        ttk.Checkbutton(toggles, text="Final", variable=self.show_pred_var, command=self.rerender_selected_if_any).pack(side=tk.LEFT)
-        ttk.Checkbutton(toggles, text="Snapped", variable=self.show_snapped_var, command=self.rerender_selected_if_any).pack(side=tk.LEFT, padx=(8, 0))
-        ttk.Checkbutton(toggles, text="GT", variable=self.show_gt_var, command=self.rerender_selected_if_any).pack(side=tk.LEFT, padx=(8, 0))
+        ttk.Checkbutton(toggles, text="soft_argmax", variable=self.show_pred_var, command=self.rerender_selected_if_any).pack(side=tk.LEFT)
+        ttk.Checkbutton(toggles, text="snap_mesh", variable=self.show_snapped_var, command=self.rerender_selected_if_any).pack(side=tk.LEFT, padx=(8, 0))
+        ttk.Checkbutton(toggles, text="ground_truth", variable=self.show_gt_var, command=self.rerender_selected_if_any).pack(side=tk.LEFT, padx=(8, 0))
 
         landmark_box = ttk.LabelFrame(controls_row, text="Specific Landmarks", padding=12)
         landmark_box.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(10, 0))
@@ -1547,6 +1677,69 @@ class TrainingResultVTKGui:
         except Exception as e:
             self.log(f"[error] export failed for {sample}: {e}")
             messagebox.showerror("Export failed", str(e))
+
+    def export_selected_landmark_coordinates(self):
+        sample = self.get_selected_sample()
+        if not sample:
+            messagebox.showwarning("No sample selected", "Select one sample from Test Set or Train Set first.")
+            return
+
+        selected_landmarks = {lm for lm, var in self.landmark_vars.items() if bool(var.get())}
+        if not selected_landmarks:
+            messagebox.showwarning("No landmarks selected", "Choose at least one landmark, or click All.")
+            return
+
+        selected_tags: list[str] = []
+        if self.show_pred_var.get():
+            selected_tags.append("pred")
+        if self.show_snapped_var.get():
+            selected_tags.append("snapped")
+        if self.show_gt_var.get():
+            selected_tags.append("gt")
+        if not selected_tags:
+            messagebox.showwarning("No coordinate layer selected", "Enable soft_argmax, snap_mesh, or ground_truth before exporting.")
+            return
+
+        split_name = self.sample_to_split.get(sample, self.selected_split_var.get().strip() or "unknown")
+        project_root = self.get_project_root()
+        out_dir = project_root / "results" / "landmark_coordinates" / split_name
+        out_dir.mkdir(parents=True, exist_ok=True)
+        default_path = out_dir / f"{sample}_landmark_coordinates.csv"
+        path = filedialog.asksaveasfilename(
+            title="Export landmark coordinates as CSV",
+            initialdir=str(out_dir),
+            initialfile=default_path.name,
+            defaultextension=".csv",
+            filetypes=[("CSV files", "*.csv"), ("All Files", "*.*")],
+        )
+        if not path:
+            return
+
+        try:
+            records, source = collect_landmark_coordinate_records(
+                project_root=project_root,
+                sample=sample,
+                selected_landmarks=selected_landmarks,
+                selected_tags=selected_tags,
+            )
+            if not records:
+                raise RuntimeError(
+                    "No coordinates found for the selected landmark/layer combination. "
+                    "Run prediction first if you need Final or Snapped coordinates."
+                )
+            fieldnames = ["patient_id", "sample", "layer", "landmark_index", "landmark", "x", "y", "z", "source"]
+            with open(path, "w", newline="", encoding="utf-8") as f:
+                writer = csv.DictWriter(f, fieldnames=fieldnames)
+                writer.writeheader()
+                writer.writerows(records)
+            self.log(
+                f"[export-coordinates] {sample} -> {path} | rows={len(records)} "
+                f"landmarks={len(selected_landmarks)} layers={','.join(LAYER_DISPLAY_NAMES.get(t, t) for t in selected_tags)} source={source or 'none'}"
+            )
+            messagebox.showinfo("Coordinate export complete", f"Saved {len(records)} coordinate rows:\n{path}")
+        except Exception as e:
+            self.log(f"[error] coordinate export failed for {sample}: {e}")
+            messagebox.showerror("Coordinate export failed", str(e))
 
     def _init_embedded_vtk(self, parent):
         try:
