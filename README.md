@@ -95,5 +95,19 @@ For a single STL inference workflow, start from:
 python scripts/testing/infer_feng_stl.py --help
 ```
 
+## VTK Result Browser
+
+Launch the Tk/VTK GUI for browsing training and test samples:
+
+```powershell
+python scripts/visualization/gui_vtk_training_result_browser.py
+```
+
+If running it from another directory, pass the repository root explicitly:
+
+```powershell
+python scripts/visualization/gui_vtk_training_result_browser.py --project-root .
+```
+
 Visualization helpers are in `scripts/visualization/`; they write generated
 files under `results/`.
