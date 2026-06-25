@@ -8,6 +8,8 @@
 dist/
 build/
 *.egg
+*.pyd
+*.log
 
 # Large binary / model weights
 *.pth
@@ -26,6 +28,7 @@ pointcloud/
 
 # All generated results (logs, predictions, figures, evaluations, etc.)
 results/
+img/
 
 # Model weight backups
 model_backups/

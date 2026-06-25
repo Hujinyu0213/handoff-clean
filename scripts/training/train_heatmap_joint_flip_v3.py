@@ -1,24 +1,27 @@
 """
 Joint 9-Landmark Heatmap Soft-Argmax Training
 ==============================================
-两阶段联合训练：
-  Stage 1 : PointNet2RegMSG(output_dim=27) — 全局粗定位，9地标联合输出
-  Stage 2 : JointHeatmapS2 — 共享骨干 + 9个独立 score_mlp head
-            per-point softmax → soft-argmax → 精细坐标
+Two-stage joint training:
+  Stage 1 : PointNet2RegMSG(output_dim=27) for global coarse prediction of
+            all 9 landmarks.
+  Stage 2 : JointHeatmapS2 with a shared backbone and 9 independent score_mlp
+            heads. Per-point softmax is converted to refined coordinates by
+            soft-argmax.
 
-特性:
-  - 100样本，80/20 固定拆分（3个seed: 42/123/2024，报告 mean±std）
-  - K=5折CV（在80训练样本内）找最优epoch，全量重训
-  - Hybrid radius（每地标不同，归一化单位）
-  - 评估：mean / median / P75 / P90 / P95 分位数
-  - GT覆盖率统计（GT是否落在patch内）
-  - σ ablation（0.03 / 0.04 / 0.05），仅在 seed=42 时运行
-  - snap：最近点云点 + 局部平面拟合（local surface snap）
+Features:
+  - Fixed 80/20 split over 100 samples with seeds 42/123/2024; reports mean/std.
+  - 5-fold CV on the training split to choose the best epoch, then retrains on
+    the full training split.
+  - Landmark-specific hybrid patch radius in normalized units.
+  - Evaluation reports mean, median, P75, P90, and P95 errors.
+  - Tracks GT patch coverage.
+  - Sigma ablation over 0.03 / 0.04 / 0.05 for seed 42.
+  - Surface snap with nearest cloud point and local plane fitting.
 
-用法:
-  python scripts/training/train_heatmap_joint.py
-  python scripts/training/train_heatmap_joint.py --eval-only
-  python scripts/training/train_heatmap_joint.py --seed 42 --sigma 0.04
+Usage:
+  python scripts/training/train_heatmap_joint_flip_v3.py
+  python scripts/training/train_heatmap_joint_flip_v3.py --eval-only
+  python scripts/training/train_heatmap_joint_flip_v3.py --seed 42 --sigma 0.04
 """
 import argparse, copy, json, os, sys
 

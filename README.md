@@ -1,76 +1,101 @@
-# 3D Photograph Training - PointNet Facial Landmark Prediction
+# 3D Photograph Training
 
-PointNet-based facial landmark prediction from 3D point clouds.
+Code for 3D facial landmark prediction from point clouds and meshes.
 
-## Project Structure
+This repository is cleaned for handoff. Generated results, experiment logs,
+paper figures, local build outputs, and old training variants were removed.
 
-```
-├── data/                       # Point cloud data
-│   └── pointcloud/            # Raw point cloud files (.npy)
-├── scripts/                    # All Python scripts
-│   ├── training/              # Training scripts
-│   │   ├── main_script_full_pointcloud.py
-│   │   └── main_script_kfold.py
-│   ├── evaluation/            # Model evaluation scripts
-│   │   ├── evaluate_*.py
-│   │   └── compare_*.py
-│   ├── analysis/              # Analysis and checking scripts
-│   │   ├── analyze_*.py
-│   │   └── check_*.py
-│   └── utils/                 # Utility functions
-│       ├── pointnet_utils.py
-│       └── create_labels_from_npy.py
-├── models/                     # Trained models (.pth)
-├── results/                    # Training results and logs
-│   ├── *.json                 # Training histories
-│   ├── labels.csv             # Ground truth labels
-│   └── valid_projects.txt     # Valid project list
-├── docs/                       # Documentation
-│   ├── reports/               # Analysis reports
-│   └── *.md                   # Training guides (Chinese)
-└── README.md
+## Repository Layout
 
+```text
+data/                         # ignored; local input data
+models/                       # model definitions
+pointnet2_ops_lib/            # PointNet++ CUDA/C++ extension source
+scripts/
+  data_processing/            # input conversion and inspection
+  preprocessing/              # preprocessing helpers
+  training/                   # maintained training entry points
+  evaluation/                 # maintained evaluation scripts
+  testing/                    # single-case inference helper
+  utils/                      # shared utilities
+  visualization/              # optional VTK / rendering helpers
+results/                      # ignored; generated outputs
+diffusion-net-repo            # git submodule used by DiffusionNet scripts
 ```
 
-## Quick Start
+## Data Layout
 
-### 1. Training
-- **Full training**: `python scripts/training/main_script_full_pointcloud.py`
-- **K-fold CV**: `python scripts/training/main_script_kfold.py`
+Training scripts expect the data directory to be outside git:
 
-### 2. Evaluation
-- Evaluate models in `scripts/evaluation/`
+```text
+data/
+  pointcloud/
+    <sample_id>/
+      pointcloud_full.npy
+      ...
+results/
+  labels.csv
+  valid_projects.txt
+```
 
-### 3. Requirements
-- PyTorch
-- NumPy
-- pandas
-- scikit-learn
-- tqdm
+Large data files, model weights, logs, and generated results are intentionally
+ignored by git.
 
-## Features
+## Environment
 
-- PointNet-based regression for 9 facial landmarks (27 coordinates)
-- K-fold cross-validation (K=5)
-- Automatic data normalization and alignment
-- Point cloud sampling to 8192 points
-- Early stopping and learning rate scheduling
-- Comprehensive evaluation metrics
+Install the normal scientific Python stack:
 
-## Landmark Mapping
+```powershell
+pip install torch numpy pandas scikit-learn tqdm
+```
 
-The model predicts 9 facial anatomical landmarks (3D coordinates each):
+For PointNet++ based models, build the local extension:
 
-| Index | Landmark Name | Chinese | Description |
-|-------|---------------|---------|-------------|
-| 1 | Glabella | 眉间 | Between eyebrows |
-| 2 | Nasion | 鼻根点 | Bridge of nose |
-| 3 | Rhinion | 鼻背点 | Nasal dorsum |
-| 4 | Nasal Tip | 鼻尖 | Tip of nose |
-| 5 | Subnasale | 鼻下点 | Below nose |
-| 6 | Alare (R) | 右鼻翼点 | Right nose wing |
-| 7 | Alare (L) | 左鼻翼点 | Left nose wing |
-| 8 | Zygion (R) | 右颧骨点 | Right cheekbone |
-| 9 | Zygion (L) | 左颧骨点 | Left cheekbone |
+```powershell
+cd pointnet2_ops_lib
+pip install -e .
+cd ..
+```
 
-**Output format**: 27 values = 9 landmarks × 3 coordinates (x, y, z)
+For DiffusionNet models, initialize the submodule if needed:
+
+```powershell
+git submodule update --init --recursive
+```
+
+## Training Entry Points
+
+The maintained scripts are:
+
+```powershell
+python scripts/training/train_heatmap_joint_unified_flip_v1.py
+python scripts/training/train_heatmap_joint_unified_flip_v1_kfold.py
+python scripts/training/train_heatmap_joint_hybrid_pt_patch_floor_v1_kfold.py
+python scripts/training/train_heatmap_joint_hybrid_pt_patch_floor_c01_no_conditioning_kfold.py
+python scripts/training/train_heatmap_joint_hybrid_pt_patch_floor_c02_conditioning_serial_kfold.py
+python scripts/training/train_heatmap_joint_hybrid_pt_patch_floor_c03_no_patch_radius_kfold.py
+python scripts/training/train_heatmap_joint_hybrid_diffnet_floor_v1_kfold.py
+python scripts/training/main_script_diffusionnet_kfold.py
+```
+
+Internal dependencies kept for those scripts:
+
+```text
+scripts/training/train_heatmap_joint_flip_v3.py
+scripts/training/train_heatmap_joint_flip_v5_cascade_soft_roi.py
+```
+
+Use `--help` on any training script to see available options.
+
+## Evaluation And Inference
+
+Common evaluation scripts are in `scripts/evaluation/`.
+
+For a single STL inference workflow, start from:
+
+```powershell
+python scripts/testing/infer_feng_stl.py --help
+```
+
+Visualization helpers are in `scripts/visualization/`; they write generated
+files under `results/`.
