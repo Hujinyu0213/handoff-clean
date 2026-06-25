@@ -2,8 +2,6 @@
 
 Code for 3D facial landmark prediction from point clouds and meshes.
 
-This repository is cleaned for handoff. Generated results, experiment logs,
-paper figures, local build outputs, and old training variants were removed.
 
 ## Repository Layout
 
